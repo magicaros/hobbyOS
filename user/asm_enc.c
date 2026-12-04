@@ -419,7 +419,7 @@ typedef struct {
 } simple_op_t;
 
 static const simple_op_t s_zero_ops[] = {
-    { "nop",   0x90 }, { "hlt",   0xF4 }, { "wait",  0x9B },
+    { "nop",   0x90 }, { "hlt",   0xF4 }, { "wait",  0x9B }, { "fwait", 0x9B },
     { "clc",   0xF8 }, { "stc",   0xF9 }, { "cmc",   0xF5 },
     { "cld",   0xFC }, { "std",   0xFD }, { "cli",   0xFA },
     { "sti",   0xFB }, { "cbw",   0x98 }, { "cwd",   0x99 },
@@ -985,7 +985,14 @@ int asm_parse_instruction(const char *mnemonic, const char *args) {
             return 1;
         }
         if (op1.type == OP_IMM) {
-            if (op1.size == SZ_SHORT) {
+            if (op1.size == SZ_FAR) {
+                asm_emit8(0xEA);
+                emit_expr16(&op1.disp);
+                if (g_asm.fmt == ASM_FMT_OBJ && op1.disp.sym_idx >= 0) {
+                    asm_emit_reloc(HOBO_REL_SEG16, op1.disp.sym_idx, 0);
+                }
+                asm_emit16(0);
+            } else if (op1.size == SZ_SHORT) {
                 asm_emit8(0xEB);
                 emit_rel8(&op1.disp);
             } else {
@@ -1015,8 +1022,17 @@ int asm_parse_instruction(const char *mnemonic, const char *args) {
             return 1;
         }
         if (op1.type == OP_IMM) {
-            asm_emit8(0xE8);
-            emit_rel16(&op1.disp);
+            if (op1.size == SZ_FAR) {
+                asm_emit8(0x9A);
+                emit_expr16(&op1.disp);
+                if (g_asm.fmt == ASM_FMT_OBJ && op1.disp.sym_idx >= 0) {
+                    asm_emit_reloc(HOBO_REL_SEG16, op1.disp.sym_idx, 0);
+                }
+                asm_emit16(0);
+            } else {
+                asm_emit8(0xE8);
+                emit_rel16(&op1.disp);
+            }
             return 1;
         }
         if (op1.type == OP_REG16 || op1.type == OP_MEM) {
@@ -1157,6 +1173,55 @@ int asm_parse_instruction(const char *mnemonic, const char *args) {
         }
         asm_error("Invalid OUT operands (expected imm8/DX, AL/AX)");
         return 0;
+    }
+
+    /* Minimal 8087 FPU control/init instructions */
+    if (asm_stricmp(mnemonic, "fninit") == 0 || asm_stricmp(mnemonic, "finit") == 0) {
+        if (asm_stricmp(mnemonic, "finit") == 0) asm_emit8(0x9B);
+        asm_emit8(0xDB);
+        asm_emit8(0xE3);
+        return 1;
+    }
+    if (asm_stricmp(mnemonic, "fnclex") == 0 || asm_stricmp(mnemonic, "fclex") == 0) {
+        if (asm_stricmp(mnemonic, "fclex") == 0) asm_emit8(0x9B);
+        asm_emit8(0xDB);
+        asm_emit8(0xE2);
+        return 1;
+    }
+    if (asm_stricmp(mnemonic, "fnstsw") == 0 || asm_stricmp(mnemonic, "fstsw") == 0) {
+        n = parse_operands(args, &op1, &op2);
+        if (n != 1 || op1.type != OP_MEM) {
+            asm_error("FNSTSW/FSTSW requires a memory operand [mem16]");
+            return 0;
+        }
+        if (asm_stricmp(mnemonic, "fstsw") == 0) asm_emit8(0x9B);
+        emit_seg_override(&op1);
+        asm_emit8(0xDD);
+        emit_modrm(7, &op1);
+        return 1;
+    }
+    if (asm_stricmp(mnemonic, "fnstcw") == 0 || asm_stricmp(mnemonic, "fstcw") == 0) {
+        n = parse_operands(args, &op1, &op2);
+        if (n != 1 || op1.type != OP_MEM) {
+            asm_error("FNSTCW/FSTCW requires a memory operand [mem16]");
+            return 0;
+        }
+        if (asm_stricmp(mnemonic, "fstcw") == 0) asm_emit8(0x9B);
+        emit_seg_override(&op1);
+        asm_emit8(0xD9);
+        emit_modrm(7, &op1);
+        return 1;
+    }
+    if (asm_stricmp(mnemonic, "fldcw") == 0) {
+        n = parse_operands(args, &op1, &op2);
+        if (n != 1 || op1.type != OP_MEM) {
+            asm_error("FLDCW requires a memory operand [mem16]");
+            return 0;
+        }
+        emit_seg_override(&op1);
+        asm_emit8(0xD9);
+        emit_modrm(5, &op1);
+        return 1;
     }
 
     asm_error_s("Unknown instruction", mnemonic);

@@ -382,6 +382,81 @@ static void define_label(const char *name, uint16_t val, uint8_t sec, uint8_t is
     }
 }
 
+static int hex_digit_val(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+/* Pure 16-bit parser for 32-bit numeric literals in DD (avoids Watcom 32-bit helpers) */
+static int parse_u32_literal(const char **pp, uint16_t *out_lo, uint16_t *out_hi) {
+    const char *p = asm_skip_ws(*pp);
+    const char *end;
+    uint16_t lo = 0, hi = 0;
+
+    if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+        p += 2;
+        if (hex_digit_val(*p) < 0) return 0;
+        while (hex_digit_val(*p) >= 0) {
+            uint16_t hv = (uint16_t)hex_digit_val(*p++);
+            hi = (uint16_t)((hi << 4) | (lo >> 12));
+            lo = (uint16_t)((lo << 4) | hv);
+        }
+        end = asm_skip_ws(p);
+        if (*end != '\0' && *end != ',' && *end != ';') return 0;
+        *pp = p;
+        *out_lo = lo;
+        *out_hi = hi;
+        return 1;
+    }
+
+    if (asm_is_digit(*p)) {
+        const char *start = p;
+        const char *q = p;
+        char suf;
+        while (asm_is_alnum(*q) || *q == '_') q++;
+        end = asm_skip_ws(q);
+        if (*end != '\0' && *end != ',' && *end != ';') return 0;
+        suf = asm_toupper(q[-1]);
+        if (suf == 'H' && q > start + 1) {
+            const char *s = start;
+            while (s < q - 1) {
+                int hv = hex_digit_val(*s++);
+                if (hv < 0) return 0;
+                hi = (uint16_t)((hi << 4) | (lo >> 12));
+                lo = (uint16_t)((lo << 4) | (uint16_t)hv);
+            }
+            *pp = q;
+            *out_lo = lo;
+            *out_hi = hi;
+            return 1;
+        }
+        /* Plain decimal: val = val*10 + d using pure 16-bit shifts & adds */
+        while (p < q) {
+            uint16_t d, lo2, hi2, lo8, hi8, tlo;
+            if (!asm_is_digit(*p)) return 0;
+            d = (uint16_t)(*p++ - '0');
+            /* val * 2 */
+            hi2 = (uint16_t)((hi << 1) | (lo >> 15));
+            lo2 = (uint16_t)(lo << 1);
+            /* val * 8 */
+            hi8 = (uint16_t)((hi << 3) | (lo >> 13));
+            lo8 = (uint16_t)(lo << 3);
+            /* val * 10 = val*8 + val*2 */
+            tlo = (uint16_t)(lo8 + lo2);
+            hi  = (uint16_t)(hi8 + hi2 + (tlo < lo8 ? 1u : 0u));
+            lo  = (uint16_t)(tlo + d);
+            if (lo < tlo) hi++;
+        }
+        *pp = q;
+        *out_lo = lo;
+        *out_hi = hi;
+        return 1;
+    }
+    return 0;
+}
+
 static void handle_db_dw_dd(int width, const char *args) {
     const char *p = asm_skip_ws(args);
     while (*p && *p != ';') {
@@ -397,24 +472,19 @@ static void handle_db_dw_dd(int width, const char *args) {
                 return;
             }
             p++;
-        } else {
-            asm_expr_t e;
-            if (!asm_parse_expr(&p, &e)) {
-                asm_error("Invalid expression in data directive");
-                return;
-            }
-            if (width == 1) {
-                asm_emit8((uint8_t)(e.val & 0xFF));
-            } else if (width == 2) {
-                if (g_asm.fmt == ASM_FMT_OBJ && e.sym_idx >= 0) {
-                    int16_t addend = (int16_t)(e.val - (int16_t)g_asm.syms[e.sym_idx].value);
-                    asm_emit_reloc(HOBO_REL_ABS16, e.sym_idx, addend);
-                    asm_emit16(0);
-                } else {
-                    asm_emit16((uint16_t)e.val);
-                }
+        } else if (width == 4) {
+            uint16_t lo = 0, hi = 0;
+            const char *save = p;
+            if (parse_u32_literal(&p, &lo, &hi)) {
+                asm_emit16(lo);
+                asm_emit16(hi);
             } else {
-                /* DD: 16-bit value zero-extended to 32-bit */
+                asm_expr_t e;
+                p = save;
+                if (!asm_parse_expr(&p, &e)) {
+                    asm_error("Invalid expression in DD");
+                    return;
+                }
                 if (g_asm.fmt == ASM_FMT_OBJ && e.sym_idx >= 0) {
                     int16_t addend = (int16_t)(e.val - (int16_t)g_asm.syms[e.sym_idx].value);
                     asm_emit_reloc(HOBO_REL_ABS16, e.sym_idx, addend);
@@ -423,6 +493,23 @@ static void handle_db_dw_dd(int width, const char *args) {
                     asm_emit16((uint16_t)e.val);
                 }
                 asm_emit16(0);
+            }
+        } else {
+            asm_expr_t e;
+            if (!asm_parse_expr(&p, &e)) {
+                asm_error("Invalid expression in data directive");
+                return;
+            }
+            if (width == 1) {
+                asm_emit8((uint8_t)(e.val & 0xFF));
+            } else {
+                if (g_asm.fmt == ASM_FMT_OBJ && e.sym_idx >= 0) {
+                    int16_t addend = (int16_t)(e.val - (int16_t)g_asm.syms[e.sym_idx].value);
+                    asm_emit_reloc(HOBO_REL_ABS16, e.sym_idx, addend);
+                    asm_emit16(0);
+                } else {
+                    asm_emit16((uint16_t)e.val);
+                }
             }
         }
         p = asm_skip_ws(p);
