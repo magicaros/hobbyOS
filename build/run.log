@@ -1,5 +1,5 @@
 #
-# 86Box v7.0 logfile, created 2026/11/27 17:40:24
+# 86Box v7.0 logfile, created 2026/12/04 17:59:22
 #
 # Emulator path: /usr/local/bin/
 # Global configuration file: /home/magicben/.local/share/86Box/86box_global.cfg
@@ -60,40 +60,79 @@ Line 2 appended via SYS_FILE_APPEND
 [USER APP] FAT16 Root Directory:
   - KERNEL.BIN (49295 bytes)
   - BIN/ <DIR>
+  - ASM/ <DIR>
   - BASIC/ <DIR>
   - GAMES/ <DIR>
   - PICS/ <DIR>
   - MODELS/ <DIR>
   - MUSIC/ <DIR>
-  - BOOT.SH (96 bytes)
+  - BOOT.SH (488 bytes)
   - KEYMAPS/ <DIR>
   - DOCS/ <DIR>
 [EXEC] /BIN/HELLO.BIN exited with code 0
 Keyboard layout set to FR (/KEYMAPS/FR.MAP)
 Running /BOOT.SH...
-
-Memory Type        Total       Used       Free
-----------------  --------   --------   --------
-Conventional        640 KB      97 KB     543 KB
-EMS (Lo-tech 2M)   2048 KB       0 KB    2048 KB
-----------------  --------   --------   --------
-Total Memory       2688 KB      97 KB    2591 KB
-
-MCB Chain (0x0060..0x8FFF) & System Map:
-  Seg     Size (Para)    Size (KB)   Status / Owner
-  ------  -----------    ---------   --------------
-  0x0000       0060h         1 KB    IVT & BIOS Data
-  0x0061       05FAh        23 KB    Used (owner 0x0061)
-  0x065C       01DEh         7 KB    Used (owner 0x065C)
-  0x083B       87C5h       543 KB    Free
-  0x9000       1000h        64 KB    Kernel (KERNEL.BIN)
-
-Largest executable program size: 543 KB (34757 paragraphs)
-EMS Pages available:             128 / 128 (16 KB/page at 0xC000)
-XMS Extended Memory:             Not supported (requires 80286+ CPU)
-CPU Architecture:                Intel 8088
-Math Coprocessor:                x87 FPU detected
-Video Adapter:                   IBM CGA (Color 80x25, 0xB800)
+--- TEST 1: Assemble /ASM/HELLO.ASM to BIN + LST ---
+Assembled /ASM/HELLO.ASM -> /ASM/HELLO.BIN (BIN, 162 bytes, 8 syms)
+--- TEST 2: Execute natively assembled /ASM/HELLO.BIN ---
+Hello from native hobbyOS ASM.EXE!
+8086 loop/ALU check: PASS (sum 1..10 = 55)
+--- TEST 3: Assemble /ASM/OBJTEST.ASM to HOBO .O ---
+Assembled /ASM/OBJTEST.ASM -> /ASM/OBJTEST.O (HOBO .O, .text=18 .data=28 .bss=64 syms=5 rels=4)
+--- TEST 4: Listing /ASM/HELLO.LST ---
+   1                        ; Sample standalone hobbyOS .BIN assembled natively with ASM.EXE
+   2                        [BITS 16]
+   3                        CPU 8086
+   4                        ORG 0x0000
+   5                        
+   6                        %include "defs.inc"
+   1                        ; hobbyOS syscall definitions for ASM.EXE
+   2                        %define SYS_EXIT  0x00
+   3                        %define SYS_PUTC  0x01
+   4                        %define SYS_PUTS  0x02
+   5                        %define OS_INT    0x21
+   7                        
+   8                        LF equ 10
+   9                        
+  10                        start:
+  11 0000 BE3700                mov si, banner
+  12 0003 E82600                call print_str
+  13                        
+  14                            ; Quick arithmetic & loop self-check: sum 1..10 = 55
+  15 0006 31C0                  xor ax, ax
+  16 0008 B90A00                mov cx, 10
+  17                        .sum_loop:
+  18 000B 01C8                  add ax, cx
+  19 000D E2FC                  loop .sum_loop
+  20 000F 83F837                cmp ax, 55
+  21 0012 750C                  jne .fail
+  22                        
+  23 0014 BE5B00                mov si, ok_msg
+  24 0017 E81200                call print_str
+  25 001A B000                  mov al, 0
+  26 001C B400                  mov ah, SYS_EXIT
+  27 001E CD21                  int OS_INT
+  28                        
+  29                        .fail:
+  30 0020 BE8700                mov si, err_msg
+  31 0023 E80600                call print_str
+  32 0026 B001                  mov al, 1
+  33 0028 B400                  mov ah, SYS_EXIT
+  34 002A CD21                  int OS_INT
+  35                        
+  36                        print_str:
+  37 002C 50                    push ax
+  38 002D 53                    push bx
+  39 002E 89F3                  mov bx, si
+  40 0030 B402                  mov ah, SYS_PUTS
+  41 0032 CD21                  int OS_INT
+  42 0034 5B                    pop bx
+  43 0035 58                    pop ax
+  44 0036 C3                    ret
+  45                        
+  46 0037 48656C6C6F206672+ banner:  db "Hello from native hobbyOS ASM.EXE!", LF, 0
+  47 005B 38303836206C6F6F+ ok_msg:  db "8086 loop/ALU check: PASS (sum 1..10 = 55)", LF, 0
+  48 0087 38303836206C6F6F+ err_msg: db "8086 loop/ALU check: FAIL", LF, 0
 System ready.
 
 hobbyOS User-Space Shell (/BIN/SHELL.BIN). Type 'help' for commands.

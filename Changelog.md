@@ -1,6 +1,15 @@
 # Changelog
 
-## Revision 1.0.5 (2026-11-27)
+## Revision 1.0.5 (2026-12-04)
+
+- **Native 8086 Assembler (`/BIN/ASM.EXE`, `user/asm.h`, `user/asm.c`, `user/asm_expr.c`, `user/asm_enc.c`, `/ASM/*`)**:
+  - Implemented a native two-pass Intel 8086/8088 assembler with NASM-like syntax, compiled as a Medium Model MZ executable (`-mm`, 23.3 KB) using dynamic MCB far segments for output, symbol, relocation, and macro tables and 512-byte streaming source reads.
+  - **Dual Output Formats**:
+    - Flat binary (`-f bin`, default): supports `org`, `db`/`dw`/`dd`, `resb`/`resw`/`resd`, `times`, `align`, `$`, `$$`, and local `.labels` to assemble standalone hobbyOS `.BIN` executables directly on-target.
+    - **HOBO v1 Relocatable Object Format (`-f obj`, `.O`)**: supports `section .text`/`.data`/`.bss`, `global`, `extern`, exported symbol table, string table, and 16-bit relocation entries (`ABS16`, `REL16`, `REL8`, `SEG16`) laying the groundwork for a native linker (`LD.EXE`) and self-hosted C compiler.
+  - **Full Intel 8086/8088 Integer ISA**: complete register/ModR/M addressing (`[bx+si+disp]`, etc.), segment overrides (`es:`/`cs:`/`ss:`/`ds:`), `rep`/`repe`/`repne`/`lock` prefixes, `byte`/`word`/`short`/`near`/`far` qualifiers, ALU/shift/unary/string/control-flow/I/O instructions, and phase-stable displacement/immediate sizing.
+  - **Preprocessor & Diagnostics**: supports `%include` (nested up to 6 levels with relative path resolution), `%define` constant/token macros, `equ`, 16-bit recursive-descent expression evaluator, and optional assembly listing output (`-l <file.lst>`).
+  - **On-Target Sample Suite (`/ASM/DEFS.INC`, `/ASM/HELLO.ASM`, `/ASM/OBJTEST.ASM`)**: verified end-to-end in headless 86Box by assembling `/ASM/HELLO.ASM` into `/ASM/HELLO.BIN` + `/ASM/HELLO.LST`, executing the newly assembled `/ASM/HELLO.BIN` natively on Book8088 (`PASS`), and emitting a multi-section HOBO v1 `.O` file from `/ASM/OBJTEST.ASM`.
 
 - **MCB Conventional Memory Paragraph Resize & Realloc (`kernel/mem.c`, `kernel/syscall.c`, `include/hobbyos.h`, `user/hello.c`)**:
   - **In-Place MCB Block Resize (`SYS_MEM_RESIZE = 0x33`, `os_mem_resize(seg, new_paragraphs)`)**:
