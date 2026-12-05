@@ -1,6 +1,14 @@
 # Changelog
 
-## Revision 1.0.5 (2026-12-04)
+## Revision 1.0.5 (2026-12-05)
+
+- **Native 8086 Linker (`/BIN/LD.EXE`, `user/ld.c`, `/ASM/LINKLIB.ASM`, `/ASM/LINKMAIN.ASM`, `/ASM/EXETEST.ASM`)**:
+  - Implemented a native HOBO v1 relocatable object linker compiled as a Medium Model MZ executable (`-mm`, 9.9 KB) using dynamic far MCB segments for `.text` (48 KB), `.data` (32 KB), merged symbols (1,024 entries with O(1) 256-bucket global hash table), relocations (2,048 entries), and MZ fixups (512 entries).
+  - **Dual Output Formats**:
+    - Flat binary (`-f bin`, default): merges `.text` + `.data` + `.bss` across up to 32 `.O` object files at configurable `-T <addr>` base address.
+    - Small-model MS-DOS MZ executable (`-f exe`): lays out `.text` at `load_seg:0000`, paragraph-aligned `DGROUP` (`.data` + `.bss` + configurable `-s <stack>` default 4 KB) at `load_seg + text_paras`, resolves entry point (`-e <sym>` or default `_start`/`_ustart`/`0`), and converts `HOBO_REL_SEG16` fixups into standard MZ header relocation table entries.
+  - **Relocations & Builtins**: resolves `ABS16`, `REL16`, `REL8` (with range checking), and `SEG16` relocations, exports linker builtin symbols (`__text_start`, `__text_end`, `__data_start`, `__bss_start`, `__bss_end`), and supports optional link map generation (`-m <file.map>`) and verbose reporting (`-v`).
+  - **End-to-End On-Target Verification**: verified in headless 86Box by natively assembling `/ASM/LINKLIB.ASM`, `/ASM/LINKMAIN.ASM`, and `/ASM/EXETEST.ASM` with `ASM.EXE`, linking them with `LD.EXE` into `/LINKED.BIN` (`120 bytes`) and `/EXETEST.EXE` (`3 MZ SEG16 relocs`), and executing both natively on Book8088 (`PASS (42)` and `PASS (100)`, exit code 0).
 
 - **Native 8086 Assembler (`/BIN/ASM.EXE`, `user/asm.h`, `user/asm.c`, `user/asm_expr.c`, `user/asm_enc.c`, `/ASM/*`)**:
   - Implemented a native two-pass Intel 8086/8088 assembler with NASM-like syntax, compiled as a Medium Model MZ executable (`-mm`, 23.3 KB) using dynamic MCB far segments for output, symbol, relocation, and macro tables and 512-byte streaming source reads.

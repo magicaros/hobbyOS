@@ -10,7 +10,7 @@ CFLAGS := -0 -fpi87 -ms -s -os -zl -ecc -zq -Iinclude -Ibuild
 CFLAGS_MM := -0 -fpi87 -mm -s -os -zl -ecc -zq -zm -Iinclude -Ibuild
 
 KERNEL_OBJS := build/entry.obj build/console.obj build/gfx.obj build/kbd.obj build/mouse.obj build/sound.obj build/mem.obj build/ems.obj build/xms.obj build/fat16.obj build/syscall.obj build/main.obj
-USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/tetris.bin build/pacman.bin
+USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/ld.exe build/tetris.bin build/pacman.bin
 KEYMAPS     := build/us.map build/fr.map build/be.map
 
 all: $(IMG)
@@ -59,6 +59,8 @@ build/%.uobj: user/%.c include/hobbyos.h
 build/%.uobj_mm: user/%.c include/hobbyos.h
 	mkdir -p build
 	wcc $(CFLAGS_MM) $< -fo=$@
+
+build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm build/ld.uobj_mm: user/asm.h
 
 build/asm.exe: build/crt0_mz.obj build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm
 	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm }
@@ -159,9 +161,13 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		build/cpm.bin:/BIN/CPM.BIN \
 		build/basic.exe:/BIN/BASIC.EXE \
 		build/asm.exe:/BIN/ASM.EXE \
+		build/ld.exe:/BIN/LD.EXE \
 		asm/defs.inc:/ASM/DEFS.INC \
 		asm/hello.asm:/ASM/HELLO.ASM \
 		asm/objtest.asm:/ASM/OBJTEST.ASM \
+		asm/linklib.asm:/ASM/LINKLIB.ASM \
+		asm/linkmain.asm:/ASM/LINKMAIN.ASM \
+		asm/exetest.asm:/ASM/EXETEST.ASM \
 		user/forth.asm:/ASM/FORTH.ASM \
 		build/tetris.bin:/BIN/TETRIS.BIN \
 		build/pacman.bin:/BIN/PACMAN.BIN \

@@ -1,5 +1,5 @@
 #
-# 86Box v7.0 logfile, created 2026/12/05 16:31:23
+# 86Box v7.0 logfile, created 2026/12/05 17:18:14
 #
 # Emulator path: /usr/local/bin/
 # Global configuration file: /home/magicben/.local/share/86Box/86box_global.cfg
@@ -66,58 +66,22 @@ Line 2 appended via SYS_FILE_APPEND
   - PICS/ <DIR>
   - MODELS/ <DIR>
   - MUSIC/ <DIR>
-  - BOOT.SH (347 bytes)
+  - BOOT.SH (504 bytes)
   - KEYMAPS/ <DIR>
   - DOCS/ <DIR>
-  - HELLO2.BIN (162 bytes)
 [EXEC] /BIN/HELLO.BIN exited with code 0
 Keyboard layout set to FR (/KEYMAPS/FR.MAP)
 Running /BOOT.SH...
-=== Test 0: ASM HELLO.ASM ===
-[P1 L1]
-[P1 L1]
-[P2 L1]
-[P2 L1]
-Assembled /ASM/HELLO.ASM -> /HELLO2.BIN (BIN, 162 bytes, 8 syms)
-HELLO exit: 0
-=== Test 1: ASM FORTH.ASM ===
-[P1 L1]
-[P1 L100]
-[P1 L200]
-[P1 L300]
-[P1 L400]
-[P1 L500]
-[P1 L600]
-[P1 L700]
-[P1 L800]
-[P1 L900]
-[P1 L1000]
-[P1 L1100]
-[P1 L1200]
-[P1 L1300]
-[P1 L1400]
-[P1 L1500]
-[P2 L1]
-[P2 L100]
-[P2 L200]
-[P2 L300]
-[P2 L400]
-[P2 L500]
-[P2 L600]
-[P2 L700]
-[P2 L800]
-[P2 L900]
-[P2 L1000]
-[P2 L1100]
-[P2 L1200]
-[P2 L1300]
-[P2 L1400]
-[P2 L1500]
-Assembled /ASM/FORTH.ASM -> /FORTH2.BIN (BIN, 3866 bytes, 417 syms)
-FORTH exit: 0
-JONESFORTH (8088 16-bit)
-Type 'bye' to exit, 'words' for dictionary.
-42 42 FORTH2 exit: 0
+=== Native Toolchain Test: ASM.EXE + LD.EXE ===
+Assembled /ASM/LINKLIB.ASM -> /LINKLIB.O (HOBO .O, .text=13 .data=0 .bss=0 syms=3 rels=0)
+Assembled /ASM/LINKMAIN.ASM -> /LINKMAIN.O (HOBO .O, .text=54 .data=53 .bss=2 syms=11 rels=11)
+Assembled /ASM/EXETEST.ASM -> /EXETEST.O (HOBO .O, .text=60 .data=54 .bss=2 syms=11 rels=14)
+Linked 2 obj(s) -> /LINKED.BIN (BIN, 120 bytes, .text=67 .data=53 .bss=2)
+Linked 2 obj(s) -> /EXETEST.EXE (MZ EXE, .text=73 .data=54 .bss=2 entry=0000:0000 mzrels=3)
+LD.EXE multi-module link test: PASS (42)
+LINKED.BIN exit: 0
+LD.EXE MZ .EXE far-reloc test: PASS (100)
+EXETEST.EXE exit: 0
 System ready.
 
 hobbyOS User-Space Shell (/BIN/SHELL.BIN). Type 'help' for commands.
