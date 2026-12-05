@@ -47,7 +47,7 @@ enum {
     TK_STR,
 
     /* Keywords */
-    TK_VOID, TK_CHAR, TK_SHORT, TK_INT, TK_UNSIGNED, TK_SIGNED,
+    TK_VOID, TK_CHAR, TK_SHORT, TK_INT, TK_LONG, TK_UNSIGNED, TK_SIGNED,
     TK_STRUCT, TK_TYPEDEF, TK_ENUM, TK_STATIC, TK_EXTERN, TK_CONST,
     TK_IF, TK_ELSE, TK_WHILE, TK_DO, TK_FOR,
     TK_SWITCH, TK_CASE, TK_DEFAULT, TK_BREAK, TK_CONTINUE, TK_RETURN,
@@ -76,7 +76,9 @@ enum {
 #define TY_UCHAR   2
 #define TY_INT     3
 #define TY_UINT    4
-#define TY_STRUCT  5
+#define TY_LONG    5
+#define TY_ULONG   6
+#define TY_STRUCT  7
 
 typedef struct {
     uint8_t  base;        /* TY_* */
@@ -157,7 +159,25 @@ enum {
     IR_JNZ,          /* pop val; if != 0 jmp .L<arg> */
     IR_CALL,         /* call _gsym[arg], clean arg2*2 bytes, push AX */
     IR_RET,          /* pop AX, jmp epilogue */
-    IR_RET_VOID      /* jmp epilogue */
+    IR_RET_VOID,     /* jmp epilogue */
+
+    /* 32-bit long IR opcodes (stack layout: [sp]=lo, [sp+2]=hi; return in DX:AX) */
+    IR_CONST32,      /* push 32-bit immediate (arg=lo, next ir.arg=hi) */
+    IR_LOAD32,       /* pop addr, push hi then lo */
+    IR_STORE32,      /* pop lo, pop hi, pop addr, store 32-bit, push hi then lo */
+    IR_DUP32,        /* dup top 32-bit value */
+    IR_POP32,        /* discard top 32-bit value (add sp, 4) */
+    IR_SEXT16_32,    /* sign-extend 16-bit to 32-bit */
+    IR_ZEXT16_32,    /* zero-extend 16-bit to 32-bit */
+    IR_TRUNC32_16,   /* truncate 32-bit to 16-bit */
+    IR_ADD32, IR_SUB32, IR_MUL32, IR_DIV32, IR_UDIV32, IR_MOD32, IR_UMOD32,
+    IR_AND32, IR_OR32, IR_XOR32, IR_SHL32, IR_SHR32, IR_USHR32,
+    IR_NEG32, IR_NOT32, IR_LNOT32,
+    IR_EQ32, IR_NE32, IR_LT32, IR_LE32, IR_GT32, IR_GE32,
+    IR_ULT32, IR_ULE32, IR_UGT32, IR_UGE32,
+    IR_JZ32, IR_JNZ32,
+    IR_CALL32,       /* call _gsym[arg], clean arg2*2 bytes, push DX then AX */
+    IR_RET32         /* pop AX, pop DX, jmp epilogue */
 };
 
 typedef struct {
@@ -188,7 +208,9 @@ typedef struct {
     /* Current token */
     uint8_t  tok;
     int16_t  tok_num;
+    int16_t  tok_num_hi;
     uint8_t  tok_unsigned;
+    uint8_t  tok_long;
     char     tok_str[128];
     uint16_t tok_str_len;
 
@@ -268,6 +290,7 @@ void cc_undef_macro(const char *name);
 uint16_t cc_type_size(cc_type_t t);
 uint16_t cc_elem_size(cc_type_t t);
 int      cc_type_is_unsigned(cc_type_t t);
+int      cc_type_is_long(cc_type_t t);
 int      cc_type_is_ptr_or_arr(cc_type_t t);
 int      cc_find_gsym(const char *name);
 int      cc_parse_translation_unit(void);
@@ -278,8 +301,8 @@ int      cc_parse_translation_unit(void);
 void cc_x86_emit_header(void);
 void cc_x86_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes);
 void cc_x86_emit_global_var(const char *name, uint8_t is_static, uint16_t size,
-                            int has_init, const int16_t *init_vals, uint16_t init_count,
-                            int init_is_bytes, int init_str_id);
+                            int has_init, const int16_t *init_vals, const int16_t *init_hi,
+                            uint16_t init_count, int init_elem_bytes, int init_str_id);
 void cc_x86_emit_strings_and_externs(void);
 
 #endif /* HOBBYOS_CC_H */

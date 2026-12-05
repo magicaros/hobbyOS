@@ -79,6 +79,9 @@ build/lib_crt0.o: lib/crt0.asm build/asm_host
 build/lib_libos.o: lib/libos.asm build/asm_host
 	./build/asm_host -f obj $< -o $@
 
+build/lib_rt86.o: lib/rt86.asm build/asm_host
+	./build/asm_host -f obj $< -o $@
+
 build/%.exe: build/crt0_mz.obj build/%.uobj_mm
 	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/$*.uobj_mm }
 
@@ -145,7 +148,7 @@ build/sample.vga: tools/gen_vga.py
 	mkdir -p build
 	python3 tools/gen_vga.py $@
 
-$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm build/lib_crt0.o build/lib_libos.o lib/hobbyos.h $(wildcard c/*.c)
+$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm build/lib_crt0.o build/lib_libos.o build/lib_rt86.o lib/hobbyos.h $(wildcard c/*.c)
 	dd if=/dev/zero of=$@ bs=512 count=20808 status=none
 	/usr/sbin/mkfs.fat -a -F 16 -s 4 -R 1 -f 2 -r 512 -g 4/17 -M 0xF8 -D 0x80 -n "HOBBYOS" $@ >/dev/null
 	python3 tools/fat16.py $@ build/boot.bin \
@@ -180,8 +183,11 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		lib/hobbyos.h:/INC/HOBBYOS.H \
 		build/lib_crt0.o:/LIB/CRT0.O \
 		build/lib_libos.o:/LIB/LIBOS.O \
+		build/lib_rt86.o:/LIB/RT86.O \
 		c/hello.c:/C/HELLO.C \
 		c/ctest.c:/C/CTEST.C \
+		c/p2lib.c:/C/P2LIB.C \
+		c/p2main.c:/C/P2MAIN.C \
 		asm/defs.inc:/ASM/DEFS.INC \
 		asm/hello.asm:/ASM/HELLO.ASM \
 		asm/objtest.asm:/ASM/OBJTEST.ASM \

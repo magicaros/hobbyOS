@@ -417,6 +417,7 @@ static uint8_t lookup_keyword(const char *s) {
     if (cc_strcmp(s, "char") == 0)     return TK_CHAR;
     if (cc_strcmp(s, "short") == 0)    return TK_SHORT;
     if (cc_strcmp(s, "int") == 0)      return TK_INT;
+    if (cc_strcmp(s, "long") == 0)     return TK_LONG;
     if (cc_strcmp(s, "unsigned") == 0) return TK_UNSIGNED;
     if (cc_strcmp(s, "signed") == 0)   return TK_SIGNED;
     if (cc_strcmp(s, "struct") == 0)   return TK_STRUCT;
@@ -513,22 +514,27 @@ void cc_lex_next(void) {
             return;
         }
 
-        /* Numeric literal */
+        /* Numeric literal (pure 16-bit arithmetic for 32-bit literals) */
         if (is_digit(c)) {
-            uint16_t v = 0;
+            uint16_t lo = 0, hi = 0;
             g_cc.tok_unsigned = 0;
+            g_cc.tok_long = 0;
             if (c == '0') {
                 int c2 = raw_getc();
                 if (c2 == 'x' || c2 == 'X') {
                     c = raw_getc();
                     while (hex_val(c) >= 0) {
-                        v = (uint16_t)((v << 4) | (uint16_t)hex_val(c));
+                        uint16_t hv = (uint16_t)hex_val(c);
+                        hi = (uint16_t)((hi << 4) | (lo >> 12));
+                        lo = (uint16_t)((lo << 4) | hv);
                         c = raw_getc();
                     }
                 } else if (c2 >= '0' && c2 <= '7') {
                     c = c2;
                     while (c >= '0' && c <= '7') {
-                        v = (uint16_t)((v << 3) | (uint16_t)(c - '0'));
+                        uint16_t ov = (uint16_t)(c - '0');
+                        hi = (uint16_t)((hi << 3) | (lo >> 13));
+                        lo = (uint16_t)((lo << 3) | ov);
                         c = raw_getc();
                     }
                 } else {
@@ -536,17 +542,28 @@ void cc_lex_next(void) {
                 }
             } else {
                 while (is_digit(c)) {
-                    v = (uint16_t)(v * 10u + (uint16_t)(c - '0'));
+                    uint16_t d = (uint16_t)(c - '0');
+                    uint16_t hi2 = (uint16_t)((hi << 1) | (lo >> 15));
+                    uint16_t lo2 = (uint16_t)(lo << 1);
+                    uint16_t hi8 = (uint16_t)((hi << 3) | (lo >> 13));
+                    uint16_t lo8 = (uint16_t)(lo << 3);
+                    uint16_t tlo = (uint16_t)(lo8 + lo2);
+                    hi = (uint16_t)(hi8 + hi2 + (tlo < lo8 ? 1u : 0u));
+                    lo = (uint16_t)(tlo + d);
+                    if (lo < tlo) hi++;
                     c = raw_getc();
                 }
             }
             while (c == 'u' || c == 'U' || c == 'l' || c == 'L') {
                 if (c == 'u' || c == 'U') g_cc.tok_unsigned = 1;
+                if (c == 'l' || c == 'L') g_cc.tok_long = 1;
                 c = raw_getc();
             }
+            if (hi != 0) g_cc.tok_long = 1;
             raw_ungetc(c);
-            g_cc.tok = TK_NUM;
-            g_cc.tok_num = (int16_t)v;
+            g_cc.tok        = TK_NUM;
+            g_cc.tok_num    = (int16_t)lo;
+            g_cc.tok_num_hi = (int16_t)hi;
             return;
         }
 
@@ -555,9 +572,11 @@ void cc_lex_next(void) {
             int ch = raw_getc();
             if (ch == '\\') ch = parse_escape();
             if (raw_getc() != '\'') cc_error("Unterminated character literal");
-            g_cc.tok = TK_NUM;
-            g_cc.tok_num = (int16_t)(uint8_t)ch;
+            g_cc.tok          = TK_NUM;
+            g_cc.tok_num      = (int16_t)(uint8_t)ch;
+            g_cc.tok_num_hi   = 0;
             g_cc.tok_unsigned = 0;
+            g_cc.tok_long     = 0;
             return;
         }
 

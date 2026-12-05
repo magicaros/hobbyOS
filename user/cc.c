@@ -191,8 +191,8 @@ static void free_arenas(void) {
  * CLI & Driver Pipeline (CC -> ASM.EXE -> LD.EXE)
  * ========================================================================= */
 static void print_usage(void) {
-    os_puts("hobbyOS Native C Compiler (CC.EXE) v1.0\n");
-    os_puts("Usage: cc [options] <input.c>\n");
+    os_puts("hobbyOS Native C Compiler (CC.EXE) v1.1\n");
+    os_puts("Usage: cc [options] <file1.c|obj1.o> [file2.c ...]\n");
     os_puts("Options:\n");
     os_puts("  -S           Emit assembly (.ASM) only\n");
     os_puts("  -c           Compile & assemble to HOBO object (.O) only\n");
@@ -214,22 +214,12 @@ static void replace_ext(const char *in_path, const char *new_ext, char *out, int
     cc_strcat(out, new_ext, max_len);
 }
 
-int app_main(void) {
-    char args[256];
-    char *argv[16];
-    int argc = 0, i;
-    char in_path[CC_PATH_MAX];
-    char out_path[CC_PATH_MAX];
-    char tmp_asm[CC_PATH_MAX];
-    char tmp_obj[CC_PATH_MAX];
-    int stop_asm = 0;
-    int stop_obj = 0;
-    int fmt_exe  = 0;
-    int verbose  = 0;
+static int is_obj_file(const char *path) {
+    int n = cc_strlen(path);
+    return (n >= 2 && path[n - 2] == '.' && (path[n - 1] == 'o' || path[n - 1] == 'O'));
+}
 
-    in_path[0]  = '\0';
-    out_path[0] = '\0';
-    cc_strcpy(g_cc.inc_dir, "/INC", CC_PATH_MAX);
+static int compile_one_c(const char *in_c, const char *out_asm, int verbose) {
     g_cc.errors        = 0;
     g_cc.gsym_count    = 0;
     g_cc.lsym_count    = 0;
@@ -242,11 +232,61 @@ int app_main(void) {
     g_cc.typedef_count = 0;
     g_cc.next_label    = 0;
 
+    if (!alloc_arenas()) return 0;
+
+    cc_define_macro("__HOBBYOS__", "1");
+    cc_define_macro("__8086__", "1");
+
+    if (!cc_lex_open(in_c)) {
+        free_arenas();
+        return 0;
+    }
+
+    asm_out_open(out_asm);
+    cc_parse_translation_unit();
+    asm_out_close();
+
+    free_arenas();
+
+    if (g_cc.errors > 0) {
+        os_puts("Compilation failed with ");
+        cc_print_uint(g_cc.errors);
+        os_puts(" error(s).\n");
+        return 0;
+    }
+
+    if (verbose) {
+        os_puts("CC: Compiled ");
+        os_puts(in_c);
+        os_puts(" -> ");
+        os_puts(out_asm);
+        os_putc('\n');
+    }
+    return 1;
+}
+
+#define CC_MAX_INPUTS 16
+
+int app_main(void) {
+    char args[256];
+    char *argv[24];
+    char *inputs[CC_MAX_INPUTS];
+    char obj_paths[CC_MAX_INPUTS][CC_PATH_MAX];
+    uint8_t obj_is_temp[CC_MAX_INPUTS];
+    int argc = 0, in_count = 0, i;
+    char out_path[CC_PATH_MAX];
+    int stop_asm = 0;
+    int stop_obj = 0;
+    int fmt_exe  = 0;
+    int verbose  = 0;
+
+    out_path[0] = '\0';
+    cc_strcpy(g_cc.inc_dir, "/INC", CC_PATH_MAX);
     cc_strcpy(args, os_get_args(), 256);
 
     {
         char *p = args;
-        while (*p && argc < 16) {
+        while (*p && argc < 24) {
             while (*p == ' ' || *p == '\t') p++;
             if (!*p) break;
             argv[argc++] = p;
@@ -286,105 +326,96 @@ int app_main(void) {
             os_putc('\n');
             return 1;
         } else {
-            cc_strcpy(in_path, argv[i], CC_PATH_MAX);
+            if (in_count >= CC_MAX_INPUTS) {
+                os_puts("CC: Too many input files (max 16)\n");
+                return 1;
+            }
+            inputs[in_count++] = argv[i];
         }
     }
 
-    if (in_path[0] == '\0') {
+    if (in_count == 0) {
         os_puts("CC: No input file specified\n");
         return 1;
     }
 
     if (out_path[0] == '\0') {
-        if (stop_asm)      replace_ext(in_path, ".ASM", out_path, CC_PATH_MAX);
-        else if (stop_obj) replace_ext(in_path, ".O", out_path, CC_PATH_MAX);
-        else if (fmt_exe)  replace_ext(in_path, ".EXE", out_path, CC_PATH_MAX);
-        else               replace_ext(in_path, ".BIN", out_path, CC_PATH_MAX);
+        if (stop_asm)      replace_ext(inputs[0], ".ASM", out_path, CC_PATH_MAX);
+        else if (stop_obj) replace_ext(inputs[0], ".O", out_path, CC_PATH_MAX);
+        else if (fmt_exe)  replace_ext(inputs[0], ".EXE", out_path, CC_PATH_MAX);
+        else               replace_ext(inputs[0], ".BIN", out_path, CC_PATH_MAX);
     }
 
-    if (stop_asm) {
-        cc_strcpy(tmp_asm, out_path, CC_PATH_MAX);
-    } else {
-        replace_ext(out_path, ".ASM", tmp_asm, CC_PATH_MAX);
-    }
-    if (stop_obj) {
-        cc_strcpy(tmp_obj, out_path, CC_PATH_MAX);
-    } else {
-        replace_ext(out_path, ".O", tmp_obj, CC_PATH_MAX);
-    }
-
-    if (!alloc_arenas()) return 1;
-
-    /* Built-in target macro */
-    cc_define_macro("__HOBBYOS__", "1");
-    cc_define_macro("__8086__", "1");
-
-    if (!cc_lex_open(in_path)) {
-        free_arenas();
-        return 1;
-    }
-
-    asm_out_open(tmp_asm);
-    cc_parse_translation_unit();
-    asm_out_close();
-
-    /* Free compiler arenas before invoking ASM.EXE / LD.EXE */
-    free_arenas();
-
-    if (g_cc.errors > 0) {
-        os_puts("Compilation failed with ");
-        cc_print_uint(g_cc.errors);
-        os_puts(" error(s).\n");
-        return 1;
-    }
-
-    if (verbose) {
-        os_puts("CC: Compiled ");
-        os_puts(in_path);
-        os_puts(" -> ");
-        os_puts(tmp_asm);
-        os_putc('\n');
-    }
-
-    if (stop_asm) return 0;
-
-    /* Stage 2: Assemble .ASM -> .O via ASM.EXE */
-    {
-        char cmd[192];
-        int rc;
-        cmd[0] = '\0';
-        if (verbose) cc_strcat(cmd, "-v ", 192);
-        cc_strcat(cmd, "-O0 -f obj ", 192);
-        cc_strcat(cmd, tmp_asm, 192);
-        cc_strcat(cmd, " -o ", 192);
-        cc_strcat(cmd, tmp_obj, 192);
-        rc = os_exec("/BIN/ASM.EXE", cmd);
-        if (rc != 0) {
-            os_puts("CC: Assembly failed\n");
-            return rc;
+    /* Compile & assemble each input .C file */
+    for (i = 0; i < in_count; i++) {
+        if (is_obj_file(inputs[i])) {
+            cc_strcpy(obj_paths[i], inputs[i], CC_PATH_MAX);
+            obj_is_temp[i] = 0;
+            continue;
         }
-        os_file_delete(tmp_asm);
+
+        {
+            char tmp_asm[CC_PATH_MAX];
+            if (stop_asm && in_count == 1) {
+                cc_strcpy(tmp_asm, out_path, CC_PATH_MAX);
+            } else {
+                replace_ext(inputs[i], ".ASM", tmp_asm, CC_PATH_MAX);
+            }
+
+            if (!compile_one_c(inputs[i], tmp_asm, verbose)) return 1;
+            if (stop_asm) continue;
+
+            if (stop_obj && in_count == 1) {
+                cc_strcpy(obj_paths[i], out_path, CC_PATH_MAX);
+                obj_is_temp[i] = 0;
+            } else {
+                replace_ext(inputs[i], ".O", obj_paths[i], CC_PATH_MAX);
+                obj_is_temp[i] = (uint8_t)(stop_obj ? 0 : 1);
+            }
+
+            {
+                char cmd[192];
+                int rc;
+                cmd[0] = '\0';
+                if (verbose) cc_strcat(cmd, "-v ", 192);
+                cc_strcat(cmd, "-O0 -f obj ", 192);
+                cc_strcat(cmd, tmp_asm, 192);
+                cc_strcat(cmd, " -o ", 192);
+                cc_strcat(cmd, obj_paths[i], 192);
+                rc = os_exec("/BIN/ASM.EXE", cmd);
+                if (rc != 0) {
+                    os_puts("CC: Assembly failed\n");
+                    return rc;
+                }
+                os_file_delete(tmp_asm);
+            }
+        }
     }
 
-    if (stop_obj) return 0;
+    if (stop_asm || stop_obj) return 0;
 
-    /* Stage 3: Link CRT0.O + <obj>.O + LIBOS.O -> .BIN/.EXE via LD.EXE */
+    /* Link CRT0.O + all input .O + LIBOS.O + RT86.O -> .BIN/.EXE */
     {
-        char cmd[192];
+        char cmd[256];
         int rc;
         cmd[0] = '\0';
-        if (verbose) cc_strcat(cmd, "-v ", 192);
-        cc_strcat(cmd, fmt_exe ? "-f exe " : "-f bin ", 192);
-        cc_strcat(cmd, "/LIB/CRT0.O ", 192);
-        cc_strcat(cmd, tmp_obj, 192);
-        cc_strcat(cmd, " /LIB/LIBOS.O -o ", 192);
-        cc_strcat(cmd, out_path, 192);
+        if (verbose) cc_strcat(cmd, "-v ", 256);
+        cc_strcat(cmd, fmt_exe ? "-f exe " : "-f bin ", 256);
+        cc_strcat(cmd, "/LIB/CRT0.O ", 256);
+        for (i = 0; i < in_count; i++) {
+            cc_strcat(cmd, obj_paths[i], 256);
+            cc_strcat(cmd, " ", 256);
+        }
+        cc_strcat(cmd, "/LIB/LIBOS.O /LIB/RT86.O -o ", 256);
+        cc_strcat(cmd, out_path, 256);
         rc = os_exec("/BIN/LD.EXE", cmd);
+        for (i = 0; i < in_count; i++) {
+            if (obj_is_temp[i]) os_file_delete(obj_paths[i]);
+        }
         if (rc != 0) {
             os_puts("CC: Linking failed\n");
             return rc;
         }
-        os_file_delete(tmp_obj);
     }
 
     return 0;

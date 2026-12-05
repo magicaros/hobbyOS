@@ -22,6 +22,11 @@ global _os_mem_alloc
 global _os_mem_free
 global _os_mem_avail
 global _os_file_delete
+global _os_file_size
+global _os_file_read
+global _os_file_write
+global _os_file_read_offset
+global _os_file_write_offset
 global _os_mkdir
 global _os_rmdir
 global _os_chdir
@@ -34,6 +39,14 @@ global _os_sound_tone
 global _os_sound_stop
 global _os_print_uint
 global _os_print_int
+global _os_print_ulong
+global _os_print_long
+global _far_peek8
+global _far_poke8
+global _far_peek16
+global _far_poke16
+global _far_copy_in
+global _far_copy_out
 global _strlen
 global _strcmp
 global _strcpy
@@ -171,6 +184,89 @@ _os_file_delete:
     mov bx, [bp + 4]
     mov ah, 0x13
     int 0x21
+    pop bp
+    ret
+
+; long os_file_size(const char *path) -> DX:AX
+_os_file_size:
+    push bp
+    mov bp, sp
+    mov bx, [bp + 4]
+    mov ah, 0x12
+    int 0x21
+    pop bp
+    ret
+
+; uint16_t os_file_read(const char *path, void *buf, uint16_t max_len)
+_os_file_read:
+    push bp
+    mov bp, sp
+    push di
+    mov bx, [bp + 4]
+    mov di, [bp + 6]
+    mov cx, [bp + 8]
+    push ds
+    pop es
+    mov ah, 0x10
+    int 0x21
+    pop di
+    pop bp
+    ret
+
+; uint16_t os_file_write(const char *path, const void *buf, uint16_t len)
+_os_file_write:
+    push bp
+    mov bp, sp
+    push di
+    mov bx, [bp + 4]
+    mov di, [bp + 6]
+    mov cx, [bp + 8]
+    push ds
+    pop es
+    mov ah, 0x11
+    int 0x21
+    pop di
+    pop bp
+    ret
+
+; uint16_t os_file_read_offset(const char *path, void *buf, uint16_t max_len, uint32_t offset)
+; [bp+4]=path, [bp+6]=buf, [bp+8]=max_len, [bp+10]=off_lo, [bp+12]=off_hi
+_os_file_read_offset:
+    push bp
+    mov bp, sp
+    push si
+    push di
+    mov bx, [bp + 4]
+    mov di, [bp + 6]
+    mov cx, [bp + 8]
+    mov si, [bp + 10]
+    mov dx, [bp + 12]
+    push ds
+    pop es
+    mov ah, 0x2B
+    int 0x21
+    pop di
+    pop si
+    pop bp
+    ret
+
+; uint16_t os_file_write_offset(const char *path, const void *buf, uint16_t len, uint32_t offset)
+_os_file_write_offset:
+    push bp
+    mov bp, sp
+    push si
+    push di
+    mov bx, [bp + 4]
+    mov di, [bp + 6]
+    mov cx, [bp + 8]
+    mov si, [bp + 10]
+    mov dx, [bp + 12]
+    push ds
+    pop es
+    mov ah, 0x2C
+    int 0x21
+    pop di
+    pop si
     pop bp
     ret
 
@@ -313,6 +409,147 @@ _os_print_int:
     push ax
     call _os_print_uint
     add sp, 2
+    pop bp
+    ret
+
+; void os_print_ulong(unsigned long v)  [bp+4]=lo, [bp+6]=hi
+_os_print_ulong:
+    push bp
+    mov bp, sp
+    push si
+    push di
+    mov ax, [bp + 4]    ; lo
+    mov dx, [bp + 6]    ; hi
+    xor cx, cx          ; digit count
+    mov bx, 10
+.pul_div:
+    ; Divide DX:AX by 10 -> new_hi = DX/10, rem1 = DX%10, new_lo = (rem1:AX)/10, digit = rem2
+    mov si, ax          ; save lo
+    mov ax, dx          ; ax = hi
+    xor dx, dx
+    div bx              ; ax = hi/10, dx = hi%10
+    mov di, ax          ; di = new_hi
+    mov ax, si          ; dx:ax = (hi%10):lo
+    div bx              ; ax = new_lo, dx = digit (0..9)
+    push dx
+    inc cx
+    mov dx, di          ; dx = new_hi
+    mov si, ax
+    or  si, dx
+    jnz .pul_div
+.pul_out:
+    pop ax
+    add al, '0'
+    mov ah, 0x01
+    int 0x21
+    loop .pul_out
+    pop di
+    pop si
+    pop bp
+    ret
+
+; void os_print_long(long v)  [bp+4]=lo, [bp+6]=hi
+_os_print_long:
+    push bp
+    mov bp, sp
+    mov ax, [bp + 4]
+    mov dx, [bp + 6]
+    test dx, dx
+    jns .pl_pos
+    push dx
+    push ax
+    mov al, '-'
+    mov ah, 0x01
+    int 0x21
+    pop ax
+    pop dx
+    neg dx
+    neg ax
+    sbb dx, 0
+.pl_pos:
+    push dx
+    push ax
+    call _os_print_ulong
+    add sp, 4
+    pop bp
+    ret
+
+; uint8_t far_peek8(uint16_t seg, uint16_t off)
+_far_peek8:
+    push bp
+    mov bp, sp
+    mov es, [bp + 4]
+    mov bx, [bp + 6]
+    mov al, [es:bx]
+    xor ah, ah
+    pop bp
+    ret
+
+; void far_poke8(uint16_t seg, uint16_t off, uint8_t val)
+_far_poke8:
+    push bp
+    mov bp, sp
+    mov es, [bp + 4]
+    mov bx, [bp + 6]
+    mov al, [bp + 8]
+    mov [es:bx], al
+    pop bp
+    ret
+
+; uint16_t far_peek16(uint16_t seg, uint16_t off)
+_far_peek16:
+    push bp
+    mov bp, sp
+    mov es, [bp + 4]
+    mov bx, [bp + 6]
+    mov ax, [es:bx]
+    pop bp
+    ret
+
+; void far_poke16(uint16_t seg, uint16_t off, uint16_t val)
+_far_poke16:
+    push bp
+    mov bp, sp
+    mov es, [bp + 4]
+    mov bx, [bp + 6]
+    mov ax, [bp + 8]
+    mov [es:bx], ax
+    pop bp
+    ret
+
+; void far_copy_in(void *dst, uint16_t src_seg, uint16_t src_off, uint16_t len)
+_far_copy_in:
+    push bp
+    mov bp, sp
+    push si
+    push di
+    push ds
+    mov di, [bp + 4]
+    mov ax, ds
+    mov es, ax
+    mov si, [bp + 8]
+    mov cx, [bp + 10]
+    mov ds, [bp + 6]
+    rep movsb
+    pop ds
+    pop di
+    pop si
+    pop bp
+    ret
+
+; void far_copy_out(uint16_t dst_seg, uint16_t dst_off, const void *src, uint16_t len)
+_far_copy_out:
+    push bp
+    mov bp, sp
+    push si
+    push di
+    mov es, [bp + 4]
+    mov di, [bp + 6]
+    mov si, [bp + 8]
+    mov cx, [bp + 10]
+    rep movsb
+    pop di
+    pop si
     pop bp
     ret
 
