@@ -10,7 +10,7 @@ CFLAGS := -0 -fpi87 -ms -s -os -zl -ecc -zq -Iinclude -Ibuild
 CFLAGS_MM := -0 -fpi87 -mm -s -os -zl -ecc -zq -zm -Iinclude -Ibuild
 
 KERNEL_OBJS := build/entry.obj build/console.obj build/gfx.obj build/kbd.obj build/mouse.obj build/sound.obj build/mem.obj build/ems.obj build/xms.obj build/fat16.obj build/syscall.obj build/main.obj
-USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/ld.exe build/tetris.bin build/pacman.bin
+USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/ld.exe build/cc.exe build/tetris.bin build/pacman.bin
 KEYMAPS     := build/us.map build/fr.map build/be.map
 
 all: $(IMG)
@@ -61,9 +61,23 @@ build/%.uobj_mm: user/%.c include/hobbyos.h
 	wcc $(CFLAGS_MM) $< -fo=$@
 
 build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm build/ld.uobj_mm: user/asm.h
+build/cc.uobj_mm build/cc_lex.uobj_mm build/cc_parse.uobj_mm build/cc_x86.uobj_mm: user/cc.h
 
 build/asm.exe: build/crt0_mz.obj build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm
 	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm }
+
+build/cc.exe: build/crt0_mz.obj build/cc.uobj_mm build/cc_lex.uobj_mm build/cc_parse.uobj_mm build/cc_x86.uobj_mm
+	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/cc.uobj_mm build/cc_lex.uobj_mm build/cc_parse.uobj_mm build/cc_x86.uobj_mm }
+
+build/asm_host: user/asm.h user/asm.c user/asm_expr.c user/asm_enc.c tools/asm_host_shim/hobbyos.h tools/asm_host_shim/host_main.c
+	mkdir -p build
+	gcc -O2 -Itools/asm_host_shim -Iuser user/asm.c user/asm_expr.c user/asm_enc.c tools/asm_host_shim/host_main.c -o $@
+
+build/lib_crt0.o: lib/crt0.asm build/asm_host
+	./build/asm_host -f obj $< -o $@
+
+build/lib_libos.o: lib/libos.asm build/asm_host
+	./build/asm_host -f obj $< -o $@
 
 build/%.exe: build/crt0_mz.obj build/%.uobj_mm
 	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/$*.uobj_mm }
@@ -131,7 +145,7 @@ build/sample.vga: tools/gen_vga.py
 	mkdir -p build
 	python3 tools/gen_vga.py $@
 
-$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm
+$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm build/lib_crt0.o build/lib_libos.o lib/hobbyos.h $(wildcard c/*.c)
 	dd if=/dev/zero of=$@ bs=512 count=20808 status=none
 	/usr/sbin/mkfs.fat -a -F 16 -s 4 -R 1 -f 2 -r 512 -g 4/17 -M 0xF8 -D 0x80 -n "HOBBYOS" $@ >/dev/null
 	python3 tools/fat16.py $@ build/boot.bin \
@@ -162,6 +176,12 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		build/basic.exe:/BIN/BASIC.EXE \
 		build/asm.exe:/BIN/ASM.EXE \
 		build/ld.exe:/BIN/LD.EXE \
+		build/cc.exe:/BIN/CC.EXE \
+		lib/hobbyos.h:/INC/HOBBYOS.H \
+		build/lib_crt0.o:/LIB/CRT0.O \
+		build/lib_libos.o:/LIB/LIBOS.O \
+		c/hello.c:/C/HELLO.C \
+		c/ctest.c:/C/CTEST.C \
 		asm/defs.inc:/ASM/DEFS.INC \
 		asm/hello.asm:/ASM/HELLO.ASM \
 		asm/objtest.asm:/ASM/OBJTEST.ASM \

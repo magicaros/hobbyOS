@@ -2,6 +2,15 @@
 
 ## Revision 1.0.5 (2026-12-05)
 
+- **Native 8086 C Compiler Phase 1 (`/BIN/CC.EXE`, `user/cc.h`, `user/cc.c`, `user/cc_lex.c`, `user/cc_parse.c`, `user/cc_x86.c`, `/INC/HOBBYOS.H`, `/LIB/CRT0.O`, `/LIB/LIBOS.O`, `/C/HELLO.C`, `/C/CTEST.C`)**:
+  - Implemented a native, function-streaming hobbyOS C compiler compiled as a Medium Model MZ executable (`-mm`, 29 KB) using far MCB arenas for global/local symbols, stack IR (3,072 ops/function), string pool (8 KB), struct fields, and preprocessor macros.
+  - **Clean Frontend → Compact Stack IR → Backend Split**:
+    - `cc_lex.c`: streaming lexer + preprocessor (`#include "..."`/`<...>` searching current dir and `/INC`, object-like `#define`, `#undef`, nested `#ifdef`/`#ifndef`/`#else`/`#endif`, `//` and `/* */` comments, escape sequences, adjacent string literal concatenation).
+    - `cc_parse.c`: recursive-descent parser & type checker supporting Phase 1 16-bit C (`void`, `char`/`unsigned char`, `int`/`short`/`unsigned int`, pointers, 1D arrays, `struct` with `.`/`->`, `typedef`, `enum`, `static`, `extern`, `const`, full operator precedence, signed/unsigned arithmetic & comparisons, scaled pointer math, pre/post `++`/`--`, compound assignments, `sizeof`, casts, short-circuit `&&`/`||`, ternary `?:`, `if`/`else`, `while`, `do..while`, `for`, `switch`/`case`/`default`, `break`, `continue`, `return`, right-to-left `cdecl` calls).
+    - `cc_x86.c`: strict Intel 8086 codegen backend with peephole optimizations (`IR_ADDR_LOCAL+LOAD`, `IR_CONST+ADD/SUB`, `IR_STORE+POP`, `IR_CALL+POP`), designed with a clean IR seam for a future Intel 8080 / CP/M-80 `.COM` backend.
+  - **Full Compiler Driver & Native Runtime**: `CC.EXE` frees its MCB arenas and automatically chains `ASM.EXE` (`-O0 -f obj`) and `LD.EXE` (`-f bin` or `-f exe`, linking `/LIB/CRT0.O` + `<obj>.O` + `/LIB/LIBOS.O`), with `-S` (stop at `.ASM`) and `-c` (stop at `.O`). Bundled `/INC/HOBBYOS.H`, `/LIB/CRT0.O` (auto-zeroes `.bss`), and `/LIB/LIBOS.O` (native `cdecl` `INT 0x21` + string/print library).
+  - **End-to-End On-Target Verification**: verified on Book8088 in headless 86Box compiling, assembling, linking, and executing both `/C/HELLO.C` → `/HELLO_C.BIN` (646 bytes, exit 0) and the full `/C/CTEST.C` → `/CTEST.EXE` MZ test suite (`CTEST: ALL TESTS PASSED!`, exit 0).
+
 - **Native 8086 Linker (`/BIN/LD.EXE`, `user/ld.c`, `/ASM/LINKLIB.ASM`, `/ASM/LINKMAIN.ASM`, `/ASM/EXETEST.ASM`)**:
   - Implemented a native HOBO v1 relocatable object linker compiled as a Medium Model MZ executable (`-mm`, 9.9 KB) using dynamic far MCB segments for `.text` (48 KB), `.data` (32 KB), merged symbols (1,024 entries with O(1) 256-bucket global hash table), relocations (2,048 entries), and MZ fixups (512 entries).
   - **Dual Output Formats**:

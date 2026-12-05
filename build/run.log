@@ -1,5 +1,5 @@
 #
-# 86Box v7.0 logfile, created 2026/12/05 17:18:14
+# 86Box v7.0 logfile, created 2026/12/05 18:21:19
 #
 # Emulator path: /usr/local/bin/
 # Global configuration file: /home/magicben/.local/share/86Box/86box_global.cfg
@@ -60,28 +60,28 @@ Line 2 appended via SYS_FILE_APPEND
 [USER APP] FAT16 Root Directory:
   - KERNEL.BIN (49295 bytes)
   - BIN/ <DIR>
+  - INC/ <DIR>
+  - LIB/ <DIR>
+  - C/ <DIR>
   - ASM/ <DIR>
   - BASIC/ <DIR>
   - GAMES/ <DIR>
   - PICS/ <DIR>
   - MODELS/ <DIR>
   - MUSIC/ <DIR>
-  - BOOT.SH (504 bytes)
+  - BOOT.SH (257 bytes)
   - KEYMAPS/ <DIR>
   - DOCS/ <DIR>
 [EXEC] /BIN/HELLO.BIN exited with code 0
 Keyboard layout set to FR (/KEYMAPS/FR.MAP)
 Running /BOOT.SH...
-=== Native Toolchain Test: ASM.EXE + LD.EXE ===
-Assembled /ASM/LINKLIB.ASM -> /LINKLIB.O (HOBO .O, .text=13 .data=0 .bss=0 syms=3 rels=0)
-Assembled /ASM/LINKMAIN.ASM -> /LINKMAIN.O (HOBO .O, .text=54 .data=53 .bss=2 syms=11 rels=11)
-Assembled /ASM/EXETEST.ASM -> /EXETEST.O (HOBO .O, .text=60 .data=54 .bss=2 syms=11 rels=14)
-Linked 2 obj(s) -> /LINKED.BIN (BIN, 120 bytes, .text=67 .data=53 .bss=2)
-Linked 2 obj(s) -> /EXETEST.EXE (MZ EXE, .text=73 .data=54 .bss=2 entry=0000:0000 mzrels=3)
-LD.EXE multi-module link test: PASS (42)
-LINKED.BIN exit: 0
-LD.EXE MZ .EXE far-reloc test: PASS (100)
-EXETEST.EXE exit: 0
+=== Native C Compiler Test 2: /C/CTEST.C -> /CTEST.EXE ===
+CC: Compiled /C/CTEST.C -> /CTEST.ASM
+Assembled /CTEST.ASM -> /CTEST.O (HOBO .O, .text=3541 .data=69 .bss=2 syms=180 rels=16)
+Linked 3 obj(s) -> /CTEST.EXE (MZ EXE, .text=4040 .data=69 .bss=2 entry=0000:0000 mzrels=0)
+CC CTEST exit: 0
+CTEST: ALL TESTS PASSED!
+CTEST exit: 0
 System ready.
 
 hobbyOS User-Space Shell (/BIN/SHELL.BIN). Type 'help' for commands.

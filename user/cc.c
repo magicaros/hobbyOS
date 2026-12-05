@@ -1,0 +1,391 @@
+/*
+ * Copyright (C) 2026 Benoit Colson
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * hobbyOS Native C Compiler (CC.EXE) - CLI Driver, Utilities & ASM Writer.
+ */
+
+#include "cc.h"
+
+cc_state_t g_cc;
+
+/* =========================================================================
+ * Freestanding String & Diagnostics Helpers
+ * ========================================================================= */
+int cc_strlen(const char *s) {
+    int n = 0;
+    while (s[n]) n++;
+    return n;
+}
+
+int cc_strcmp(const char *a, const char *b) {
+    while (*a && *b && *a == *b) { a++; b++; }
+    return (int)(uint8_t)*a - (int)(uint8_t)*b;
+}
+
+int cc_stricmp(const char *a, const char *b) {
+    uint8_t ca, cb;
+    for (;;) {
+        ca = (uint8_t)*a++;
+        cb = (uint8_t)*b++;
+        if (ca >= 'a' && ca <= 'z') ca = (uint8_t)(ca - 32);
+        if (cb >= 'a' && cb <= 'z') cb = (uint8_t)(cb - 32);
+        if (ca != cb || ca == 0) return (int)ca - (int)cb;
+    }
+}
+
+void cc_strcpy(char *dst, const char *src, int max_len) {
+    int i = 0;
+    while (i < max_len - 1 && src[i]) { dst[i] = src[i]; i++; }
+    dst[i] = '\0';
+}
+
+static void cc_strcat(char *dst, const char *src, int max_len) {
+    int i = cc_strlen(dst);
+    int j = 0;
+    while (i < max_len - 1 && src[j]) dst[i++] = src[j++];
+    dst[i] = '\0';
+}
+
+void cc_print_uint(uint16_t v) {
+    char buf[8];
+    int i = 0;
+    if (v == 0) { os_putc('0'); return; }
+    while (v > 0) { buf[i++] = (char)('0' + (v % 10u)); v /= 10u; }
+    while (i > 0) os_putc(buf[--i]);
+}
+
+void cc_error(const char *msg) {
+    g_cc.errors++;
+    os_puts(g_cc.cur_file);
+    os_putc(':');
+    cc_print_uint(g_cc.cur_line);
+    os_puts(": error: ");
+    os_puts(msg);
+    os_putc('\n');
+}
+
+void cc_error_s(const char *msg, const char *arg) {
+    g_cc.errors++;
+    os_puts(g_cc.cur_file);
+    os_putc(':');
+    cc_print_uint(g_cc.cur_line);
+    os_puts(": error: ");
+    os_puts(msg);
+    os_puts(": ");
+    os_puts(arg);
+    os_putc('\n');
+}
+
+/* =========================================================================
+ * Buffered ASM Output Writer
+ * ========================================================================= */
+#define OUT_BUF_SZ 1024
+static uint8_t  s_out_buf[OUT_BUF_SZ];
+static uint16_t s_out_pos;
+static uint32_t s_out_off;
+static int      s_out_started;
+
+static void asm_out_flush(void) {
+    if (s_out_pos == 0) return;
+    if (!s_out_started) {
+        os_file_delete(g_cc.asm_path);
+        os_file_write(g_cc.asm_path, (const void __far *)s_out_buf, s_out_pos);
+        s_out_started = 1;
+    } else {
+        os_file_write_offset(g_cc.asm_path, (const void __far *)s_out_buf, s_out_pos, s_out_off);
+    }
+    s_out_off += (uint32_t)s_out_pos;
+    s_out_pos = 0;
+}
+
+void asm_out_open(const char *path) {
+    cc_strcpy(g_cc.asm_path, path, CC_PATH_MAX);
+    s_out_pos = 0;
+    s_out_off = 0;
+    s_out_started = 0;
+}
+
+void asm_out_close(void) {
+    asm_out_flush();
+}
+
+void asm_out_putc(char c) {
+    if (s_out_pos >= OUT_BUF_SZ) asm_out_flush();
+    s_out_buf[s_out_pos++] = (uint8_t)c;
+}
+
+void asm_out_puts(const char *s) {
+    while (*s) asm_out_putc(*s++);
+}
+
+void asm_out_putsf(const char __far *s) {
+    while (*s) asm_out_putc(*s++);
+}
+
+void asm_out_uint(uint16_t v) {
+    char buf[8];
+    int i = 0;
+    if (v == 0) { asm_out_putc('0'); return; }
+    while (v > 0) { buf[i++] = (char)('0' + (v % 10u)); v /= 10u; }
+    while (i > 0) asm_out_putc(buf[--i]);
+}
+
+void asm_out_int(int16_t v) {
+    if (v < 0) {
+        asm_out_putc('-');
+        asm_out_uint((uint16_t)(0u - (uint16_t)v));
+    } else {
+        asm_out_uint((uint16_t)v);
+    }
+}
+
+/* =========================================================================
+ * Far MCB Arena Allocation
+ * ========================================================================= */
+static int alloc_arenas(void) {
+    uint16_t p_gsyms   = (uint16_t)((CC_MAX_GSYMS * (uint16_t)sizeof(cc_gsym_t) + 15u) >> 4);
+    uint16_t p_lsyms   = (uint16_t)((CC_MAX_LSYMS * (uint16_t)sizeof(cc_lsym_t) + 15u) >> 4);
+    uint16_t p_ir      = (uint16_t)((CC_MAX_IR * (uint16_t)sizeof(cc_ir_t) + 15u) >> 4);
+    uint16_t p_strpool = (uint16_t)((CC_STRPOOL_MAX + 15u) >> 4);
+    uint16_t p_macros  = (uint16_t)((CC_MAX_MACROS * (uint16_t)sizeof(cc_macro_t) + 15u) >> 4);
+    uint16_t p_fields  = (uint16_t)((CC_MAX_FIELDS * (uint16_t)sizeof(cc_field_t) + 15u) >> 4);
+
+    g_cc.seg_gsyms   = os_mem_alloc(p_gsyms);
+    g_cc.seg_lsyms   = os_mem_alloc(p_lsyms);
+    g_cc.seg_ir      = os_mem_alloc(p_ir);
+    g_cc.seg_strpool = os_mem_alloc(p_strpool);
+    g_cc.seg_macros  = os_mem_alloc(p_macros);
+    g_cc.seg_fields  = os_mem_alloc(p_fields);
+
+    if (!g_cc.seg_gsyms || !g_cc.seg_lsyms || !g_cc.seg_ir ||
+        !g_cc.seg_strpool || !g_cc.seg_macros || !g_cc.seg_fields) {
+        os_puts("CC: Out of conventional memory\n");
+        return 0;
+    }
+
+    g_cc.gsyms   = (cc_gsym_t __far *)MK_FP(g_cc.seg_gsyms, 0);
+    g_cc.lsyms   = (cc_lsym_t __far *)MK_FP(g_cc.seg_lsyms, 0);
+    g_cc.ir      = (cc_ir_t __far *)MK_FP(g_cc.seg_ir, 0);
+    g_cc.strpool = (char __far *)MK_FP(g_cc.seg_strpool, 0);
+    g_cc.macros  = (cc_macro_t __far *)MK_FP(g_cc.seg_macros, 0);
+    g_cc.fields  = (cc_field_t __far *)MK_FP(g_cc.seg_fields, 0);
+    return 1;
+}
+
+static void free_arenas(void) {
+    if (g_cc.seg_gsyms)   { os_mem_free(g_cc.seg_gsyms);   g_cc.seg_gsyms = 0; }
+    if (g_cc.seg_lsyms)   { os_mem_free(g_cc.seg_lsyms);   g_cc.seg_lsyms = 0; }
+    if (g_cc.seg_ir)      { os_mem_free(g_cc.seg_ir);      g_cc.seg_ir = 0; }
+    if (g_cc.seg_strpool) { os_mem_free(g_cc.seg_strpool); g_cc.seg_strpool = 0; }
+    if (g_cc.seg_macros)  { os_mem_free(g_cc.seg_macros);  g_cc.seg_macros = 0; }
+    if (g_cc.seg_fields)  { os_mem_free(g_cc.seg_fields);  g_cc.seg_fields = 0; }
+}
+
+/* =========================================================================
+ * CLI & Driver Pipeline (CC -> ASM.EXE -> LD.EXE)
+ * ========================================================================= */
+static void print_usage(void) {
+    os_puts("hobbyOS Native C Compiler (CC.EXE) v1.0\n");
+    os_puts("Usage: cc [options] <input.c>\n");
+    os_puts("Options:\n");
+    os_puts("  -S           Emit assembly (.ASM) only\n");
+    os_puts("  -c           Compile & assemble to HOBO object (.O) only\n");
+    os_puts("  -f bin|exe   Output format: bin (default) or exe (MZ)\n");
+    os_puts("  -o <file>    Output file path\n");
+    os_puts("  -I <dir>     Include directory (default: /INC)\n");
+    os_puts("  -v           Verbose progress\n");
+    os_puts("  -h, /?       Show this help\n");
+}
+
+static void replace_ext(const char *in_path, const char *new_ext, char *out, int max_len) {
+    int i, dot = -1;
+    cc_strcpy(out, in_path, max_len);
+    for (i = 0; out[i]; i++) {
+        if (out[i] == '.') dot = i;
+        else if (out[i] == '/' || out[i] == '\\' || out[i] == ':') dot = -1;
+    }
+    if (dot >= 0) out[dot] = '\0';
+    cc_strcat(out, new_ext, max_len);
+}
+
+int app_main(void) {
+    char args[256];
+    char *argv[16];
+    int argc = 0, i;
+    char in_path[CC_PATH_MAX];
+    char out_path[CC_PATH_MAX];
+    char tmp_asm[CC_PATH_MAX];
+    char tmp_obj[CC_PATH_MAX];
+    int stop_asm = 0;
+    int stop_obj = 0;
+    int fmt_exe  = 0;
+    int verbose  = 0;
+
+    in_path[0]  = '\0';
+    out_path[0] = '\0';
+    cc_strcpy(g_cc.inc_dir, "/INC", CC_PATH_MAX);
+    g_cc.errors        = 0;
+    g_cc.gsym_count    = 0;
+    g_cc.lsym_count    = 0;
+    g_cc.ir_count      = 0;
+    g_cc.strpool_used  = 0;
+    g_cc.str_count     = 0;
+    g_cc.macro_count   = 0;
+    g_cc.struct_count  = 0;
+    g_cc.field_count   = 0;
+    g_cc.typedef_count = 0;
+    g_cc.next_label    = 0;
+
+    cc_strcpy(args, os_get_args(), 256);
+
+    {
+        char *p = args;
+        while (*p && argc < 16) {
+            while (*p == ' ' || *p == '\t') p++;
+            if (!*p) break;
+            argv[argc++] = p;
+            while (*p && *p != ' ' && *p != '\t') p++;
+            if (*p) *p++ = '\0';
+        }
+    }
+
+    if (argc == 0) {
+        print_usage();
+        return 0;
+    }
+
+    for (i = 0; i < argc; i++) {
+        if (cc_stricmp(argv[i], "-h") == 0 || cc_stricmp(argv[i], "/?") == 0 ||
+            cc_stricmp(argv[i], "--help") == 0) {
+            print_usage();
+            return 0;
+        } else if (cc_strcmp(argv[i], "-S") == 0) {
+            stop_asm = 1;
+        } else if (cc_strcmp(argv[i], "-c") == 0) {
+            stop_obj = 1;
+        } else if (cc_stricmp(argv[i], "-v") == 0) {
+            verbose = 1;
+        } else if (cc_stricmp(argv[i], "-f") == 0 && i + 1 < argc) {
+            i++;
+            if (cc_stricmp(argv[i], "bin") == 0) fmt_exe = 0;
+            else if (cc_stricmp(argv[i], "exe") == 0) fmt_exe = 1;
+            else { os_puts("CC: Unknown format (use bin or exe)\n"); return 1; }
+        } else if (cc_strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
+            cc_strcpy(out_path, argv[++i], CC_PATH_MAX);
+        } else if (cc_strcmp(argv[i], "-I") == 0 && i + 1 < argc) {
+            cc_strcpy(g_cc.inc_dir, argv[++i], CC_PATH_MAX);
+        } else if (argv[i][0] == '-') {
+            os_puts("CC: Unknown option: ");
+            os_puts(argv[i]);
+            os_putc('\n');
+            return 1;
+        } else {
+            cc_strcpy(in_path, argv[i], CC_PATH_MAX);
+        }
+    }
+
+    if (in_path[0] == '\0') {
+        os_puts("CC: No input file specified\n");
+        return 1;
+    }
+
+    if (out_path[0] == '\0') {
+        if (stop_asm)      replace_ext(in_path, ".ASM", out_path, CC_PATH_MAX);
+        else if (stop_obj) replace_ext(in_path, ".O", out_path, CC_PATH_MAX);
+        else if (fmt_exe)  replace_ext(in_path, ".EXE", out_path, CC_PATH_MAX);
+        else               replace_ext(in_path, ".BIN", out_path, CC_PATH_MAX);
+    }
+
+    if (stop_asm) {
+        cc_strcpy(tmp_asm, out_path, CC_PATH_MAX);
+    } else {
+        replace_ext(out_path, ".ASM", tmp_asm, CC_PATH_MAX);
+    }
+    if (stop_obj) {
+        cc_strcpy(tmp_obj, out_path, CC_PATH_MAX);
+    } else {
+        replace_ext(out_path, ".O", tmp_obj, CC_PATH_MAX);
+    }
+
+    if (!alloc_arenas()) return 1;
+
+    /* Built-in target macro */
+    cc_define_macro("__HOBBYOS__", "1");
+    cc_define_macro("__8086__", "1");
+
+    if (!cc_lex_open(in_path)) {
+        free_arenas();
+        return 1;
+    }
+
+    asm_out_open(tmp_asm);
+    cc_parse_translation_unit();
+    asm_out_close();
+
+    /* Free compiler arenas before invoking ASM.EXE / LD.EXE */
+    free_arenas();
+
+    if (g_cc.errors > 0) {
+        os_puts("Compilation failed with ");
+        cc_print_uint(g_cc.errors);
+        os_puts(" error(s).\n");
+        return 1;
+    }
+
+    if (verbose) {
+        os_puts("CC: Compiled ");
+        os_puts(in_path);
+        os_puts(" -> ");
+        os_puts(tmp_asm);
+        os_putc('\n');
+    }
+
+    if (stop_asm) return 0;
+
+    /* Stage 2: Assemble .ASM -> .O via ASM.EXE */
+    {
+        char cmd[192];
+        int rc;
+        cmd[0] = '\0';
+        if (verbose) cc_strcat(cmd, "-v ", 192);
+        cc_strcat(cmd, "-O0 -f obj ", 192);
+        cc_strcat(cmd, tmp_asm, 192);
+        cc_strcat(cmd, " -o ", 192);
+        cc_strcat(cmd, tmp_obj, 192);
+        rc = os_exec("/BIN/ASM.EXE", cmd);
+        if (rc != 0) {
+            os_puts("CC: Assembly failed\n");
+            return rc;
+        }
+        os_file_delete(tmp_asm);
+    }
+
+    if (stop_obj) return 0;
+
+    /* Stage 3: Link CRT0.O + <obj>.O + LIBOS.O -> .BIN/.EXE via LD.EXE */
+    {
+        char cmd[192];
+        int rc;
+        cmd[0] = '\0';
+        if (verbose) cc_strcat(cmd, "-v ", 192);
+        cc_strcat(cmd, fmt_exe ? "-f exe " : "-f bin ", 192);
+        cc_strcat(cmd, "/LIB/CRT0.O ", 192);
+        cc_strcat(cmd, tmp_obj, 192);
+        cc_strcat(cmd, " /LIB/LIBOS.O -o ", 192);
+        cc_strcat(cmd, out_path, 192);
+        rc = os_exec("/BIN/LD.EXE", cmd);
+        if (rc != 0) {
+            os_puts("CC: Linking failed\n");
+            return rc;
+        }
+        os_file_delete(tmp_obj);
+    }
+
+    return 0;
+}
