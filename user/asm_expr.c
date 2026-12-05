@@ -48,20 +48,41 @@ void asm_expand_local(const char *name, char *out, int max_len) {
     out[j] = '\0';
 }
 
+static int16_t s_sym_head[256];
+
+static uint8_t sym_hash(const char *s) {
+    uint8_t h = 53;
+    while (*s) {
+        h = (uint8_t)(((h << 5) + h) ^ (uint8_t)*s++);
+    }
+    return h;
+}
+
+void asm_symtab_init(void) {
+    int i;
+    for (i = 0; i < 256; i++) s_sym_head[i] = -1;
+}
+
 int asm_find_sym(const char *name) {
     char full[ASM_SYM_NAME_LEN];
-    uint16_t i;
+    uint8_t h;
+    int16_t idx;
     asm_expand_local(name, full, ASM_SYM_NAME_LEN);
-    for (i = 0; i < g_asm.sym_count; i++) {
-        if (far_strcmp_near(g_asm.syms[i].name, full) == 0) {
-            return (int)i;
+    h = sym_hash(full);
+    idx = s_sym_head[h];
+    while (idx >= 0) {
+        if (g_asm.syms[idx].name[0] == full[0] &&
+            far_strcmp_near(g_asm.syms[idx].name, full) == 0) {
+            return (int)idx;
         }
+        idx = g_asm.syms[idx].next_hash;
     }
     return -1;
 }
 
 int asm_add_sym(const char *name) {
     char full[ASM_SYM_NAME_LEN];
+    uint8_t h;
     int idx;
     asm_expand_local(name, full, ASM_SYM_NAME_LEN);
     idx = asm_find_sym(full);
@@ -71,13 +92,16 @@ int asm_add_sym(const char *name) {
         return -1;
     }
     idx = (int)g_asm.sym_count++;
+    h = sym_hash(full);
     far_strcpy_from_near(g_asm.syms[idx].name, full, ASM_SYM_NAME_LEN);
-    g_asm.syms[idx].value   = 0;
-    g_asm.syms[idx].section = HOBO_SEC_TEXT;
-    g_asm.syms[idx].flags   = HOBO_SYM_LOCAL;
-    g_asm.syms[idx].defined = 0;
-    g_asm.syms[idx].is_equ  = 0;
-    g_asm.syms[idx].obj_idx = 0;
+    g_asm.syms[idx].value     = 0;
+    g_asm.syms[idx].section   = HOBO_SEC_TEXT;
+    g_asm.syms[idx].flags     = HOBO_SYM_LOCAL;
+    g_asm.syms[idx].defined   = 0;
+    g_asm.syms[idx].is_equ    = 0;
+    g_asm.syms[idx].obj_idx   = 0;
+    g_asm.syms[idx].next_hash = s_sym_head[h];
+    s_sym_head[h] = (int16_t)idx;
     return idx;
 }
 
@@ -86,8 +110,10 @@ int asm_add_sym(const char *name) {
  * ========================================================================= */
 int asm_find_macro(const char *name) {
     uint16_t i;
+    char c0 = name[0];
     for (i = 0; i < g_asm.macro_count; i++) {
-        if (far_strcmp_near(g_asm.macros[i].name, name) == 0) {
+        if (g_asm.macros[i].name[0] == c0 &&
+            far_strcmp_near(g_asm.macros[i].name, name) == 0) {
             return (int)i;
         }
     }
@@ -106,6 +132,65 @@ int asm_define_macro(const char *name, const char *val) {
     }
     far_strcpy_from_near(g_asm.macros[idx].value, val, ASM_MACRO_VAL);
     return idx;
+}
+
+void asm_undef_macro(const char *name) {
+    int idx = asm_find_macro(name);
+    uint16_t i;
+    if (idx < 0) return;
+    for (i = (uint16_t)idx; i + 1u < g_asm.macro_count; i++) {
+        g_asm.macros[i] = g_asm.macros[i + 1u];
+    }
+    g_asm.macro_count--;
+}
+
+/* =========================================================================
+ * Multi-Line %macro Table & Body Pool
+ * ========================================================================= */
+int asm_find_mlmacro(const char *name) {
+    uint16_t i;
+    char c0 = name[0];
+    for (i = 0; i < g_asm.mlmacro_count; i++) {
+        if (g_asm.mlmacros[i].name[0] == c0 &&
+            far_strcmp_near(g_asm.mlmacros[i].name, name) == 0) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+int asm_begin_mlmacro(const char *name, uint8_t nparams) {
+    int idx = asm_find_mlmacro(name);
+    if (idx < 0) {
+        if (g_asm.mlmacro_count >= ASM_MAX_MLMACROS) {
+            asm_error("Multi-line macro table full");
+            return -1;
+        }
+        idx = (int)g_asm.mlmacro_count++;
+        far_strcpy_from_near(g_asm.mlmacros[idx].name, name, ASM_MACRO_NAME);
+    }
+    g_asm.mlmacros[idx].nparams  = nparams;
+    g_asm.mlmacros[idx].flags    = 0;
+    g_asm.mlmacros[idx].body_off = g_asm.mlmacro_pool_used;
+    g_asm.mlmacros[idx].body_len = 0;
+    return idx;
+}
+
+int asm_append_mlmacro_line(int idx, const char *line) {
+    uint16_t len = (uint16_t)asm_strlen(line);
+    uint16_t i;
+    if (idx < 0) return 0;
+    if ((uint16_t)(g_asm.mlmacro_pool_used + len + 1u) > ASM_MLMACRO_POOL ||
+        (uint16_t)(g_asm.mlmacro_pool_used + len + 1u) < g_asm.mlmacro_pool_used) {
+        asm_error("Multi-line macro body pool full");
+        return 0;
+    }
+    for (i = 0; i < len; i++) {
+        g_asm.mlmacro_pool[g_asm.mlmacro_pool_used++] = line[i];
+    }
+    g_asm.mlmacro_pool[g_asm.mlmacro_pool_used++] = '\n';
+    g_asm.mlmacros[idx].body_len = (uint16_t)(g_asm.mlmacros[idx].body_len + len + 1u);
+    return 1;
 }
 
 /* Expand simple %define tokens in a source line (skipping strings and comments) */
@@ -144,11 +229,12 @@ void asm_expand_macros(const char *src, char *dst, int max_len) {
                 continue;
             }
             /* Identifier token */
-            if (asm_is_ident_start(*p)) {
+            if ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || *p == '_' || *p == '?') {
                 char id[ASM_MACRO_NAME];
                 int k = 0;
                 const char *start = p;
-                while (asm_is_ident_char(*p)) {
+                while ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+                       (*p >= '0' && *p <= '9') || *p == '_' || *p == '?' || *p == '@') {
                     if (k < ASM_MACRO_NAME - 1) id[k++] = *p;
                     p++;
                 }

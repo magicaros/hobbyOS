@@ -34,16 +34,24 @@ int asm_strcmp(const char *a, const char *b) {
 }
 
 int asm_stricmp(const char *a, const char *b) {
-    while (*a && *b && asm_toupper(*a) == asm_toupper(*b)) { a++; b++; }
-    return (int)(uint8_t)asm_toupper(*a) - (int)(uint8_t)asm_toupper(*b);
+    uint8_t ca, cb;
+    for (;;) {
+        ca = (uint8_t)*a++;
+        cb = (uint8_t)*b++;
+        if (ca >= 'a' && ca <= 'z') ca = (uint8_t)(ca - 32);
+        if (cb >= 'a' && cb <= 'z') cb = (uint8_t)(cb - 32);
+        if (ca != cb || ca == 0) return (int)ca - (int)cb;
+    }
 }
 
 int asm_strnicmp(const char *a, const char *b, int n) {
     int i;
     for (i = 0; i < n; i++) {
-        char ca = asm_toupper(a[i]);
-        char cb = asm_toupper(b[i]);
-        if (ca != cb || ca == '\0') return (int)(uint8_t)ca - (int)(uint8_t)cb;
+        uint8_t ca = (uint8_t)a[i];
+        uint8_t cb = (uint8_t)b[i];
+        if (ca >= 'a' && ca <= 'z') ca = (uint8_t)(ca - 32);
+        if (cb >= 'a' && cb <= 'z') cb = (uint8_t)(cb - 32);
+        if (ca != cb || ca == 0) return (int)ca - (int)cb;
     }
     return 0;
 }
@@ -245,7 +253,7 @@ static void lst_write_line(uint16_t line_no, const char *raw_line) {
 /* =========================================================================
  * Streaming Source Reader with %include Stack
  * ========================================================================= */
-#define SRC_BUF_SZ 512
+#define SRC_BUF_SZ 1024
 
 typedef struct {
     char     path[ASM_PATH_MAX];
@@ -364,14 +372,24 @@ static void define_label(const char *name, uint16_t val, uint8_t sec, uint8_t is
     idx = asm_add_sym(name);
     if (idx < 0) return;
     if (g_asm.pass == 1) {
-        if (g_asm.syms[idx].defined && !is_equ) {
-            asm_error_s("Duplicate label definition", name);
-            return;
+        if (g_asm.sizing_pass == 1) {
+            if (g_asm.syms[idx].defined && !is_equ) {
+                asm_error_s("Duplicate label definition", name);
+                return;
+            }
+            g_asm.syms[idx].value   = val;
+            g_asm.syms[idx].section = sec;
+            g_asm.syms[idx].defined = 1;
+            g_asm.syms[idx].is_equ  = is_equ;
+        } else {
+            if (g_asm.syms[idx].value != val) {
+                g_asm.syms[idx].value = val;
+                g_asm.label_shifted = 1;
+            }
+            g_asm.syms[idx].section = sec;
+            g_asm.syms[idx].defined = 1;
+            g_asm.syms[idx].is_equ  = is_equ;
         }
-        g_asm.syms[idx].value   = val;
-        g_asm.syms[idx].section = sec;
-        g_asm.syms[idx].defined = 1;
-        g_asm.syms[idx].is_equ  = is_equ;
     } else {
         /* Update EQU or verify phase stability */
         if (is_equ) {
@@ -561,11 +579,257 @@ static void handle_global_extern(int is_extern, const char *args) {
 }
 
 static void process_statement(const char *stmt);
+static void process_source_line(const char *line);
+
+/* =========================================================================
+ * Conditional Assembly (%ifdef / %ifndef / %else / %endif)
+ * ========================================================================= */
+typedef struct {
+    uint8_t parent_active;
+    uint8_t this_active;
+    uint8_t saw_else;
+} cond_frame_t;
+
+static cond_frame_t s_cond_stack[ASM_MAX_COND_DEPTH];
+static int s_cond_depth = 0;
+
+static int cond_is_active(void) {
+    if (s_cond_depth <= 0) return 1;
+    return (int)s_cond_stack[s_cond_depth - 1].this_active;
+}
+
+static int handle_cond_directive(const char *line) {
+    const char *p = asm_skip_ws(line);
+    char tok[16];
+    int k = 0;
+
+    if (*p != '%') return 0;
+    p++;
+    while (asm_is_ident_char(*p)) {
+        if (k < 15) tok[k++] = *p;
+        p++;
+    }
+    tok[k] = '\0';
+
+    if (asm_stricmp(tok, "ifdef") == 0 || asm_stricmp(tok, "ifndef") == 0) {
+        int is_ifndef = (asm_stricmp(tok, "ifndef") == 0);
+        char name[ASM_MACRO_NAME];
+        int nk = 0;
+        uint8_t parent = (uint8_t)cond_is_active();
+        uint8_t defined, active;
+
+        p = asm_skip_ws(p);
+        while (asm_is_ident_char(*p)) {
+            if (nk < ASM_MACRO_NAME - 1) name[nk++] = *p;
+            p++;
+        }
+        name[nk] = '\0';
+        if (s_cond_depth >= ASM_MAX_COND_DEPTH) {
+            asm_error("Maximum %ifdef nesting depth exceeded");
+            return 1;
+        }
+        if (nk == 0) {
+            asm_error("%ifdef/%ifndef requires a macro name");
+            defined = 0;
+        } else {
+            defined = (uint8_t)((asm_find_macro(name) >= 0 || asm_find_mlmacro(name) >= 0) ? 1 : 0);
+        }
+        active = (uint8_t)(parent && (is_ifndef ? !defined : defined));
+        s_cond_stack[s_cond_depth].parent_active = parent;
+        s_cond_stack[s_cond_depth].this_active   = active;
+        s_cond_stack[s_cond_depth].saw_else      = 0;
+        s_cond_depth++;
+        return 1;
+    }
+
+    if (asm_stricmp(tok, "else") == 0) {
+        if (s_cond_depth <= 0) {
+            asm_error("%else without matching %ifdef/%ifndef");
+        } else if (s_cond_stack[s_cond_depth - 1].saw_else) {
+            asm_error("Duplicate %else in conditional block");
+        } else {
+            s_cond_stack[s_cond_depth - 1].saw_else = 1;
+            s_cond_stack[s_cond_depth - 1].this_active = (uint8_t)(
+                s_cond_stack[s_cond_depth - 1].parent_active &&
+                !s_cond_stack[s_cond_depth - 1].this_active
+            );
+        }
+        return 1;
+    }
+
+    if (asm_stricmp(tok, "endif") == 0) {
+        if (s_cond_depth <= 0) {
+            asm_error("%endif without matching %ifdef/%ifndef");
+        } else {
+            s_cond_depth--;
+        }
+        return 1;
+    }
+
+    return 0;
+}
+
+/* =========================================================================
+ * Multi-Line %macro Argument Splitting & Recursive Expansion
+ * ========================================================================= */
+typedef struct {
+    char    args[ASM_MAX_MLMACRO_ARGS][ASM_MLMACRO_ARG_LEN];
+    uint8_t argc;
+} ml_frame_t;
+
+static ml_frame_t s_ml_frames[ASM_MAX_MLMACRO_DEPTH];
+static int        s_ml_depth = 0;
+static char       s_ml_line_buf[ASM_LINE_MAX];
+static char       s_ml_sub_buf[ASM_LINE_MAX];
+static char       s_exp_line_buf[ASM_LINE_MAX];
+
+static int split_ml_args(const char *p, ml_frame_t *fr) {
+    fr->argc = 0;
+    p = asm_skip_ws(p);
+    if (*p == '\0' || *p == ';') return 1;
+
+    while (*p && *p != ';') {
+        char *dst;
+        int k = 0;
+        char quote = 0;
+        int brace_depth = 0;
+
+        if (fr->argc >= ASM_MAX_MLMACRO_ARGS) {
+            asm_error("Too many macro arguments (max 9)");
+            return 0;
+        }
+        p = asm_skip_ws(p);
+        dst = fr->args[fr->argc];
+
+        /* Optional NASM {...} grouping for arguments containing commas */
+        if (*p == '{') {
+            brace_depth = 1;
+            p++;
+            while (*p && brace_depth > 0) {
+                if (*p == '{') brace_depth++;
+                else if (*p == '}') {
+                    brace_depth--;
+                    if (brace_depth == 0) { p++; break; }
+                }
+                if (k < ASM_MLMACRO_ARG_LEN - 1) dst[k++] = *p;
+                p++;
+            }
+            p = asm_skip_ws(p);
+        } else {
+            while (*p) {
+                if (quote) {
+                    if (k < ASM_MLMACRO_ARG_LEN - 1) dst[k++] = *p;
+                    if (*p == quote) quote = 0;
+                    p++;
+                } else {
+                    if (*p == '"' || *p == '\'') {
+                        quote = *p;
+                        if (k < ASM_MLMACRO_ARG_LEN - 1) dst[k++] = *p;
+                        p++;
+                    } else if (*p == ',' || *p == ';') {
+                        break;
+                    } else {
+                        if (k < ASM_MLMACRO_ARG_LEN - 1) dst[k++] = *p;
+                        p++;
+                    }
+                }
+            }
+        }
+
+        while (k > 0 && asm_is_space(dst[k - 1])) k--;
+        dst[k] = '\0';
+        fr->argc++;
+
+        p = asm_skip_ws(p);
+        if (*p == ',') {
+            p++;
+            p = asm_skip_ws(p);
+        } else {
+            break;
+        }
+    }
+    return 1;
+}
+
+static void subst_ml_params(const char *src, const ml_frame_t *fr, char *dst, int max_len) {
+    const char *p = src;
+    int out = 0;
+    char quote = 0;
+
+    while (*p && out < max_len - 1) {
+        if (!quote && *p == ';') {
+            while (*p && out < max_len - 1) dst[out++] = *p++;
+            break;
+        }
+        if (quote) {
+            if (*p == quote) quote = 0;
+            dst[out++] = *p++;
+            continue;
+        }
+        if (*p == '"' || *p == '\'') {
+            quote = *p;
+            dst[out++] = *p++;
+            continue;
+        }
+        if (*p == '%' && p[1] >= '1' && p[1] <= '9') {
+            uint8_t idx = (uint8_t)(p[1] - '1');
+            if (idx < fr->argc) {
+                const char *a = fr->args[idx];
+                while (*a && out < max_len - 1) dst[out++] = *a++;
+            }
+            p += 2;
+            continue;
+        }
+        dst[out++] = *p++;
+    }
+    dst[out] = '\0';
+}
+
+static void expand_mlmacro(int midx, const char *arg_str) {
+    ml_frame_t *fr;
+    uint16_t pos, end;
+    uint8_t expected;
+    int depth;
+
+    if (s_ml_depth >= ASM_MAX_MLMACRO_DEPTH) {
+        asm_error("Maximum %macro nesting depth exceeded");
+        return;
+    }
+
+    depth = s_ml_depth;
+    fr = &s_ml_frames[depth];
+    if (!split_ml_args(arg_str, fr)) return;
+
+    expected = g_asm.mlmacros[midx].nparams;
+    if (fr->argc != expected) {
+        asm_error("Macro argument count mismatch");
+        return;
+    }
+
+    pos = g_asm.mlmacros[midx].body_off;
+    end = (uint16_t)(pos + g_asm.mlmacros[midx].body_len);
+    s_ml_depth++;
+
+    while (pos < end) {
+        int k = 0;
+        while (pos < end) {
+            char c = g_asm.mlmacro_pool[pos++];
+            if (c == '\n') break;
+            if (k < ASM_LINE_MAX - 1) s_ml_line_buf[k++] = c;
+        }
+        s_ml_line_buf[k] = '\0';
+        subst_ml_params(s_ml_line_buf, &s_ml_frames[depth], s_ml_sub_buf, ASM_LINE_MAX);
+        process_source_line(s_ml_sub_buf);
+    }
+
+    s_ml_depth--;
+}
 
 static void handle_times(const char *args) {
     const char *p = asm_skip_ws(args);
     asm_expr_t cnt;
     uint16_t n, i;
+    char body[ASM_LINE_MAX];
     if (!asm_parse_expr(&p, &cnt) || !cnt.known) {
         asm_error("TIMES count must be a known constant");
         return;
@@ -575,9 +839,10 @@ static void handle_times(const char *args) {
         return;
     }
     p = asm_skip_ws(p);
+    asm_strcpy(body, p, ASM_LINE_MAX);
     n = (uint16_t)cnt.val;
     for (i = 0; i < n; i++) {
-        process_statement(p);
+        process_statement(body);
     }
 }
 
@@ -615,6 +880,17 @@ static void process_statement(const char *stmt) {
             while (vk > 0 && asm_is_space(mval[vk - 1])) vk--;
             mval[vk] = '\0';
             if (mk > 0) asm_define_macro(mname, mval);
+            return;
+        }
+        if (asm_stricmp(tok, "undef") == 0) {
+            char mname[ASM_MACRO_NAME];
+            int mk = 0;
+            while (asm_is_ident_char(*p)) {
+                if (mk < ASM_MACRO_NAME - 1) mname[mk++] = *p;
+                p++;
+            }
+            mname[mk] = '\0';
+            if (mk > 0) asm_undef_macro(mname);
             return;
         }
         if (asm_stricmp(tok, "include") == 0) {
@@ -702,6 +978,15 @@ static void process_statement(const char *stmt) {
         }
     }
 
+    /* Multi-line %macro invocation */
+    {
+        int mlidx = asm_find_mlmacro(tok);
+        if (mlidx >= 0) {
+            expand_mlmacro(mlidx, p);
+            return;
+        }
+    }
+
     /* Assembler Directives */
     if (asm_stricmp(tok, "bits") == 0 || asm_stricmp(tok, "use16") == 0) {
         return;
@@ -780,12 +1065,34 @@ static void process_statement(const char *stmt) {
     asm_parse_instruction(tok, p);
 }
 
+static void process_source_line(const char *line) {
+    const char *p;
+
+    if (handle_cond_directive(line)) return;
+    if (!cond_is_active()) return;
+
+    g_asm.line_pc = asm_cur_pc();
+
+    /* Don't macro-expand %define or %undef lines themselves */
+    p = asm_skip_ws(line);
+    if (p[0] == '%' &&
+        (asm_strnicmp(p + 1, "define", 6) == 0 ||
+         asm_strnicmp(p + 1, "undef", 5) == 0)) {
+        asm_strcpy(s_exp_line_buf, line, ASM_LINE_MAX);
+    } else {
+        asm_expand_macros(line, s_exp_line_buf, ASM_LINE_MAX);
+    }
+
+    process_statement(s_exp_line_buf);
+}
+
 /* =========================================================================
  * Pass Runner
  * ========================================================================= */
 static int run_pass(const char *input_file, uint8_t pass) {
     char raw_line[ASM_LINE_MAX];
-    char exp_line[ASM_LINE_MAX];
+    int capturing_mlmacro = 0;
+    int cur_mlmacro_idx = -1;
 
     g_asm.pass = pass;
     g_asm.cur_sec = HOBO_SEC_TEXT;
@@ -796,32 +1103,76 @@ static int run_pass(const char *input_file, uint8_t pass) {
     g_asm.org_set = 0;
     g_asm.rel_count = 0;
     g_asm.macro_count = 0;
+    g_asm.mlmacro_count = 0;
+    g_asm.mlmacro_pool_used = 0;
     g_asm.last_global_label[0] = '\0';
     s_inc_depth = 0;
+    s_cond_depth = 0;
+    s_ml_depth = 0;
 
     if (!src_push_file(input_file)) return 0;
 
     while (src_readline(raw_line, ASM_LINE_MAX)) {
+        const char *p = asm_skip_ws(raw_line);
         g_asm.line_pc = asm_cur_pc();
         g_asm.list_addr = g_asm.line_pc;
         g_asm.list_sec  = g_asm.cur_sec;
         g_asm.list_nbytes = 0;
 
-        /* Don't macro-expand %define lines themselves */
-        {
-            const char *p = asm_skip_ws(raw_line);
-            if (p[0] == '%' && asm_strnicmp(p + 1, "define", 6) == 0) {
-                asm_strcpy(exp_line, raw_line, ASM_LINE_MAX);
-            } else {
-                asm_expand_macros(raw_line, exp_line, ASM_LINE_MAX);
+        if (capturing_mlmacro) {
+            if (p[0] == '%' && asm_strnicmp(p + 1, "endmacro", 8) == 0 &&
+                !asm_is_ident_char(p[9])) {
+                capturing_mlmacro = 0;
+                cur_mlmacro_idx = -1;
+            } else if (cur_mlmacro_idx >= 0) {
+                asm_append_mlmacro_line(cur_mlmacro_idx, raw_line);
             }
+        } else if (cond_is_active() &&
+                   p[0] == '%' && asm_strnicmp(p + 1, "macro", 5) == 0 &&
+                   !asm_is_ident_char(p[6])) {
+            char mname[ASM_MACRO_NAME];
+            int mk = 0;
+            uint8_t nparams = 0;
+            p = asm_skip_ws(p + 6);
+            while (asm_is_ident_char(*p)) {
+                if (mk < ASM_MACRO_NAME - 1) mname[mk++] = *p;
+                p++;
+            }
+            mname[mk] = '\0';
+            p = asm_skip_ws(p);
+            if (asm_is_digit(*p)) {
+                uint16_t np = 0;
+                while (asm_is_digit(*p)) {
+                    np = (uint16_t)(np * 10u + (uint16_t)(*p - '0'));
+                    p++;
+                }
+                if (np > ASM_MAX_MLMACRO_ARGS) {
+                    asm_error("%macro parameter count exceeds 9");
+                    np = ASM_MAX_MLMACRO_ARGS;
+                }
+                nparams = (uint8_t)np;
+            }
+            if (mk == 0) {
+                asm_error("%macro requires a name");
+                cur_mlmacro_idx = -1;
+            } else {
+                cur_mlmacro_idx = asm_begin_mlmacro(mname, nparams);
+            }
+            capturing_mlmacro = 1;
+        } else {
+            process_source_line(raw_line);
         }
-
-        process_statement(exp_line);
 
         if (pass == 2 && g_asm.do_list) {
             lst_write_line(g_asm.cur_line, raw_line);
         }
+    }
+
+    if (capturing_mlmacro) {
+        asm_error("Unterminated %macro (missing %endmacro)");
+    }
+    if (s_cond_depth > 0) {
+        asm_error("Unterminated %ifdef/%ifndef (missing %endif)");
     }
 
     if (pass == 1) {
@@ -964,6 +1315,7 @@ static void print_usage(void) {
     os_puts("  -f bin|obj   Output format: bin (default) or obj (HOBO v1)\n");
     os_puts("  -o <file>    Output file path\n");
     os_puts("  -l <file>    Write assembly listing file\n");
+    os_puts("  -O0          Disable short-jump optimization (faster 2-pass)\n");
     os_puts("  -v           Verbose summary\n");
     os_puts("  -h, /?       Show this help\n");
 }
@@ -986,36 +1338,45 @@ static void make_default_out(const char *in_path, uint8_t fmt, char *out, int ma
 
 static int alloc_buffers(void) {
     /* Paragraphs: 32KB=2048, 16KB=1024 */
-    uint16_t p_syms   = (uint16_t)((ASM_MAX_SYMS * sizeof(asm_sym_t) + 15u) >> 4);
-    uint16_t p_rels   = (uint16_t)((ASM_MAX_RELS * sizeof(hobo_rel_t) + 15u) >> 4);
-    uint16_t p_macros = (uint16_t)((ASM_MAX_MACROS * sizeof(asm_macro_t) + 15u) >> 4);
+    uint16_t p_syms     = (uint16_t)((ASM_MAX_SYMS * sizeof(asm_sym_t) + 15u) >> 4);
+    uint16_t p_rels     = (uint16_t)((ASM_MAX_RELS * sizeof(hobo_rel_t) + 15u) >> 4);
+    uint16_t p_macros   = (uint16_t)((ASM_MAX_MACROS * sizeof(asm_macro_t) + 15u) >> 4);
+    uint16_t p_mlmacros = (uint16_t)((ASM_MAX_MLMACROS * sizeof(asm_mlmacro_t) + 15u) >> 4);
+    uint16_t p_mlpool   = (uint16_t)((ASM_MLMACRO_POOL + 15u) >> 4);
 
-    g_asm.seg_text   = os_mem_alloc(2048); /* 32 KB */
-    g_asm.seg_data   = os_mem_alloc(1024); /* 16 KB */
-    g_asm.seg_syms   = os_mem_alloc(p_syms);
-    g_asm.seg_rels   = os_mem_alloc(p_rels);
-    g_asm.seg_macros = os_mem_alloc(p_macros);
+    g_asm.seg_text     = os_mem_alloc(2048); /* 32 KB */
+    g_asm.seg_data     = os_mem_alloc(1024); /* 16 KB */
+    g_asm.seg_syms     = os_mem_alloc(p_syms);
+    g_asm.seg_rels     = os_mem_alloc(p_rels);
+    g_asm.seg_macros   = os_mem_alloc(p_macros);
+    g_asm.seg_mlmacros = os_mem_alloc(p_mlmacros);
+    g_asm.seg_mlpool   = os_mem_alloc(p_mlpool);
 
     if (!g_asm.seg_text || !g_asm.seg_data || !g_asm.seg_syms ||
-        !g_asm.seg_rels || !g_asm.seg_macros) {
+        !g_asm.seg_rels || !g_asm.seg_macros || !g_asm.seg_mlmacros ||
+        !g_asm.seg_mlpool) {
         os_puts("ASM: Out of conventional memory\n");
         return 0;
     }
 
-    g_asm.buf_text = (uint8_t __far *)MK_FP(g_asm.seg_text, 0);
-    g_asm.buf_data = (uint8_t __far *)MK_FP(g_asm.seg_data, 0);
-    g_asm.syms     = (asm_sym_t __far *)MK_FP(g_asm.seg_syms, 0);
-    g_asm.rels     = (hobo_rel_t __far *)MK_FP(g_asm.seg_rels, 0);
-    g_asm.macros   = (asm_macro_t __far *)MK_FP(g_asm.seg_macros, 0);
+    g_asm.buf_text     = (uint8_t __far *)MK_FP(g_asm.seg_text, 0);
+    g_asm.buf_data     = (uint8_t __far *)MK_FP(g_asm.seg_data, 0);
+    g_asm.syms         = (asm_sym_t __far *)MK_FP(g_asm.seg_syms, 0);
+    g_asm.rels         = (hobo_rel_t __far *)MK_FP(g_asm.seg_rels, 0);
+    g_asm.macros       = (asm_macro_t __far *)MK_FP(g_asm.seg_macros, 0);
+    g_asm.mlmacros     = (asm_mlmacro_t __far *)MK_FP(g_asm.seg_mlmacros, 0);
+    g_asm.mlmacro_pool = (char __far *)MK_FP(g_asm.seg_mlpool, 0);
     return 1;
 }
 
 static void free_buffers(void) {
-    if (g_asm.seg_text)   os_mem_free(g_asm.seg_text);
-    if (g_asm.seg_data)   os_mem_free(g_asm.seg_data);
-    if (g_asm.seg_syms)   os_mem_free(g_asm.seg_syms);
-    if (g_asm.seg_rels)   os_mem_free(g_asm.seg_rels);
-    if (g_asm.seg_macros) os_mem_free(g_asm.seg_macros);
+    if (g_asm.seg_text)     os_mem_free(g_asm.seg_text);
+    if (g_asm.seg_data)     os_mem_free(g_asm.seg_data);
+    if (g_asm.seg_syms)     os_mem_free(g_asm.seg_syms);
+    if (g_asm.seg_rels)     os_mem_free(g_asm.seg_rels);
+    if (g_asm.seg_macros)   os_mem_free(g_asm.seg_macros);
+    if (g_asm.seg_mlmacros) os_mem_free(g_asm.seg_mlmacros);
+    if (g_asm.seg_mlpool)   os_mem_free(g_asm.seg_mlpool);
 }
 
 int app_main(void) {
@@ -1031,11 +1392,13 @@ int app_main(void) {
     out_path[0] = '\0';
     s_lst_path[0] = '\0';
     g_asm.fmt = ASM_FMT_BIN;
+    g_asm.opt_short_jmp = 1;
     g_asm.verbose = 0;
     g_asm.do_list = 0;
     g_asm.errors = 0;
     g_asm.warnings = 0;
     g_asm.sym_count = 0;
+    asm_symtab_init();
 
     asm_strcpy(args, os_get_args(), 256);
 
@@ -1061,6 +1424,10 @@ int app_main(void) {
             asm_stricmp(argv[i], "--help") == 0) {
             print_usage();
             return 0;
+        } else if (asm_strcmp(argv[i], "-O0") == 0) {
+            g_asm.opt_short_jmp = 0;
+        } else if (asm_strcmp(argv[i], "-O") == 0 || asm_strcmp(argv[i], "-Ox") == 0) {
+            g_asm.opt_short_jmp = 1;
         } else if (asm_stricmp(argv[i], "-v") == 0) {
             g_asm.verbose = 1;
         } else if (asm_stricmp(argv[i], "-f") == 0 && i + 1 < argc) {
@@ -1101,17 +1468,31 @@ int app_main(void) {
     s_lst_file_off = 0;
     s_lst_started = 0;
 
-    /* Pass 1 */
-    if (run_pass(in_path, 1)) {
-        /* Pass 2 */
-        if (run_pass(in_path, 2)) {
-            if (g_asm.do_list) lst_flush();
-            if (g_asm.fmt == ASM_FMT_BIN) ok = write_bin_output(out_path);
-            else                          ok = write_obj_output(out_path);
-            if (!ok) {
-                os_puts("ASM: Failed to write output file: ");
-                os_puts(out_path);
-                os_putc('\n');
+    /* Converging Pass 1 (branch relaxation & short-jmp sizing) */
+    {
+        int pass1_ok = 0;
+        g_asm.saw_fwd_branch = 0;
+        g_asm.sizing_pass = 1;
+        pass1_ok = run_pass(in_path, 1);
+
+        while (pass1_ok && g_asm.saw_fwd_branch && g_asm.sizing_pass < 5) {
+            g_asm.sizing_pass++;
+            g_asm.label_shifted = 0;
+            pass1_ok = run_pass(in_path, 1);
+            if (!g_asm.label_shifted) break;
+        }
+
+        if (pass1_ok) {
+            /* Final Pass 2 (code emission, relocations, listing) */
+            if (run_pass(in_path, 2)) {
+                if (g_asm.do_list) lst_flush();
+                if (g_asm.fmt == ASM_FMT_BIN) ok = write_bin_output(out_path);
+                else                          ok = write_obj_output(out_path);
+                if (!ok) {
+                    os_puts("ASM: Failed to write output file: ");
+                    os_puts(out_path);
+                    os_putc('\n');
+                }
             }
         }
     }

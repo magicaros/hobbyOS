@@ -1386,7 +1386,7 @@ _WORD:
     cmp al, 9
     je .w_start
 
-    ; Check for line comment: \
+    ; Check for line comment (backslash)
     cmp al, '\'
     je .w_comment_line
 

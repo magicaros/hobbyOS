@@ -75,15 +75,21 @@ typedef struct {
 #define ASM_FMT_BIN       0
 #define ASM_FMT_OBJ       1
 
-#define ASM_MAX_SYMS      768
-#define ASM_MAX_RELS      1024
-#define ASM_MAX_MACROS    192
-#define ASM_MAX_INCLUDES  6
-#define ASM_SYM_NAME_LEN  32
-#define ASM_MACRO_NAME    24
-#define ASM_MACRO_VAL     64
-#define ASM_LINE_MAX      256
-#define ASM_PATH_MAX      64
+#define ASM_MAX_SYMS          768
+#define ASM_MAX_RELS          1024
+#define ASM_MAX_MACROS        192
+#define ASM_MAX_MLMACROS      64
+#define ASM_MLMACRO_POOL      8192u
+#define ASM_MAX_MLMACRO_DEPTH 8
+#define ASM_MAX_MLMACRO_ARGS  9
+#define ASM_MLMACRO_ARG_LEN   64
+#define ASM_MAX_COND_DEPTH    16
+#define ASM_MAX_INCLUDES      6
+#define ASM_SYM_NAME_LEN      48
+#define ASM_MACRO_NAME        24
+#define ASM_MACRO_VAL         64
+#define ASM_LINE_MAX          256
+#define ASM_PATH_MAX          64
 
 #define ASM_TEXT_MAX      32768u  /* 32 KB max .text / .bin output */
 #define ASM_DATA_MAX      16384u  /* 16 KB max .data output */
@@ -97,6 +103,7 @@ typedef struct {
     uint8_t  defined;       /* 1 if defined */
     uint8_t  is_equ;        /* 1 if pure constant EQU */
     uint16_t obj_idx;       /* index in exported HOBO symtab */
+    int16_t  next_hash;     /* next symbol index in hash bucket (-1 = end) */
 } asm_sym_t;
 
 /* Internal %define macro entry (stored in far MCB segment) */
@@ -104,6 +111,15 @@ typedef struct {
     char name[ASM_MACRO_NAME];
     char value[ASM_MACRO_VAL];
 } asm_macro_t;
+
+/* Internal multi-line %macro entry (stored in far MCB segment) */
+typedef struct {
+    char     name[ASM_MACRO_NAME];
+    uint8_t  nparams;
+    uint8_t  flags;
+    uint16_t body_off;
+    uint16_t body_len;
+} asm_mlmacro_t;
 
 /* Evaluated expression result */
 typedef struct {
@@ -152,7 +168,11 @@ typedef struct {
 /* Global assembler state */
 typedef struct {
     uint8_t  fmt;           /* ASM_FMT_BIN or ASM_FMT_OBJ */
-    uint8_t  pass;          /* 1 or 2 */
+    uint8_t  pass;          /* 1 (sizing) or 2 (emit) */
+    uint8_t  sizing_pass;   /* 1..5 converging sizing iteration */
+    uint8_t  opt_short_jmp; /* 1 = shrink in-range jmp to EB rel8 (default) */
+    uint8_t  label_shifted; /* 1 if any label address changed during sizing */
+    uint8_t  saw_fwd_branch;/* 1 if Pass 1 saw an unresolved forward branch */
     uint8_t  verbose;
     uint8_t  cur_sec;       /* HOBO_SEC_TEXT, DATA, BSS */
     uint16_t org;           /* ORG base address (bin mode) */
@@ -173,16 +193,22 @@ typedef struct {
     uint16_t seg_syms;
     uint16_t seg_rels;
     uint16_t seg_macros;
+    uint16_t seg_mlmacros;
+    uint16_t seg_mlpool;
 
-    uint8_t __far    *buf_text;
-    uint8_t __far    *buf_data;
-    asm_sym_t __far  *syms;
-    hobo_rel_t __far *rels;
-    asm_macro_t __far *macros;
+    uint8_t __far       *buf_text;
+    uint8_t __far       *buf_data;
+    asm_sym_t __far     *syms;
+    hobo_rel_t __far    *rels;
+    asm_macro_t __far   *macros;
+    asm_mlmacro_t __far *mlmacros;
+    char __far          *mlmacro_pool;
 
     uint16_t sym_count;
     uint16_t rel_count;
     uint16_t macro_count;
+    uint16_t mlmacro_count;
+    uint16_t mlmacro_pool_used;
 
     /* Listing capture for current line */
     uint8_t  do_list;
@@ -225,12 +251,17 @@ void asm_print_hex8(uint8_t v);
  * Symbols, Macros, and Expressions (asm_expr.c)
  * ========================================================================= */
 const char *asm_skip_ws(const char *p);
+void asm_symtab_init(void);
 int  asm_find_sym(const char *name);
 int  asm_add_sym(const char *name);
 void asm_expand_local(const char *name, char *out, int max_len);
 int  asm_define_macro(const char *name, const char *val);
 int  asm_find_macro(const char *name);
+void asm_undef_macro(const char *name);
 void asm_expand_macros(const char *src, char *dst, int max_len);
+int  asm_find_mlmacro(const char *name);
+int  asm_begin_mlmacro(const char *name, uint8_t nparams);
+int  asm_append_mlmacro_line(int idx, const char *line);
 int  asm_parse_expr(const char **pp, asm_expr_t *out);
 
 /* =========================================================================

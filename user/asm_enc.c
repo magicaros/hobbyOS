@@ -475,8 +475,10 @@ static const simple_op_t s_unary_ops[] = {
 
 static int find_simple(const simple_op_t *tbl, const char *m) {
     int i;
+    uint8_t c0 = (uint8_t)(m[0] | 0x20);
     for (i = 0; tbl[i].mnem; i++) {
-        if (asm_stricmp(tbl[i].mnem, m) == 0) return tbl[i].op;
+        if ((uint8_t)(tbl[i].mnem[0] | 0x20) == c0 &&
+            asm_stricmp(tbl[i].mnem, m) == 0) return tbl[i].op;
     }
     return -1;
 }
@@ -830,13 +832,39 @@ int asm_parse_instruction(const char *mnemonic, const char *args) {
         return 1;
     }
 
-    /* Conditional jumps & loops (rel8) */
+    /* Conditional jumps & loops (rel8, with 8086 Jcc near relaxation) */
     code = find_simple(s_jcc_ops, mnemonic);
     if (code >= 0) {
         n = parse_operands(args, &op1, &op2);
         if (n != 1 || op1.type != OP_IMM) {
             asm_error("Conditional jump requires a single label target");
             return 0;
+        }
+        /* On 8086, relax out-of-range Jcc (0x70..0x7F) or explicit 'near'
+         * into 5-byte trampoline: <inv_jcc> +3 ; jmp near target */
+        if (code >= 0x70 && code <= 0x7F && op1.size != SZ_SHORT) {
+            int relax = 0;
+            int is_ext = (op1.disp.sym_idx >= 0 &&
+                          (g_asm.syms[op1.disp.sym_idx].flags & HOBO_SYM_EXTERN));
+            if (op1.size == SZ_NEAR || is_ext) {
+                relax = 1;
+            } else if (!op1.disp.known) {
+                g_asm.saw_fwd_branch = 1;
+            } else if (g_asm.fmt == ASM_FMT_BIN || op1.disp.section == g_asm.cur_sec) {
+                int16_t diff = (int16_t)(op1.disp.val - (int16_t)(asm_cur_pc() + 2u));
+                if (diff < -128 || diff > 127) {
+                    relax = 1;
+                }
+            } else if (g_asm.fmt == ASM_FMT_OBJ) {
+                relax = 1;
+            }
+            if (relax) {
+                asm_emit8((uint8_t)(code ^ 1));
+                asm_emit8(0x03);
+                asm_emit8(0xE9);
+                emit_rel16(&op1.disp);
+                return 1;
+            }
         }
         asm_emit8((uint8_t)code);
         emit_rel8(&op1.disp);
@@ -996,8 +1024,27 @@ int asm_parse_instruction(const char *mnemonic, const char *args) {
                 asm_emit8(0xEB);
                 emit_rel8(&op1.disp);
             } else {
-                asm_emit8(0xE9);
-                emit_rel16(&op1.disp);
+                int use_short = 0;
+                if (g_asm.opt_short_jmp && op1.size != SZ_NEAR) {
+                    int is_ext = (op1.disp.sym_idx >= 0 &&
+                                  (g_asm.syms[op1.disp.sym_idx].flags & HOBO_SYM_EXTERN));
+                    if (!op1.disp.known) {
+                        g_asm.saw_fwd_branch = 1;
+                    } else if (!is_ext &&
+                               (g_asm.fmt == ASM_FMT_BIN || op1.disp.section == g_asm.cur_sec)) {
+                        int16_t diff = (int16_t)(op1.disp.val - (int16_t)(asm_cur_pc() + 2u));
+                        if (diff >= -128 && diff <= 127) {
+                            use_short = 1;
+                        }
+                    }
+                }
+                if (use_short) {
+                    asm_emit8(0xEB);
+                    emit_rel8(&op1.disp);
+                } else {
+                    asm_emit8(0xE9);
+                    emit_rel16(&op1.disp);
+                }
             }
             return 1;
         }

@@ -1,5 +1,5 @@
 #
-# 86Box v7.0 logfile, created 2026/12/04 17:59:22
+# 86Box v7.0 logfile, created 2026/12/05 16:31:23
 #
 # Emulator path: /usr/local/bin/
 # Global configuration file: /home/magicben/.local/share/86Box/86box_global.cfg
@@ -66,73 +66,58 @@ Line 2 appended via SYS_FILE_APPEND
   - PICS/ <DIR>
   - MODELS/ <DIR>
   - MUSIC/ <DIR>
-  - BOOT.SH (488 bytes)
+  - BOOT.SH (347 bytes)
   - KEYMAPS/ <DIR>
   - DOCS/ <DIR>
+  - HELLO2.BIN (162 bytes)
 [EXEC] /BIN/HELLO.BIN exited with code 0
 Keyboard layout set to FR (/KEYMAPS/FR.MAP)
 Running /BOOT.SH...
---- TEST 1: Assemble /ASM/HELLO.ASM to BIN + LST ---
-Assembled /ASM/HELLO.ASM -> /ASM/HELLO.BIN (BIN, 162 bytes, 8 syms)
---- TEST 2: Execute natively assembled /ASM/HELLO.BIN ---
-Hello from native hobbyOS ASM.EXE!
-8086 loop/ALU check: PASS (sum 1..10 = 55)
---- TEST 3: Assemble /ASM/OBJTEST.ASM to HOBO .O ---
-Assembled /ASM/OBJTEST.ASM -> /ASM/OBJTEST.O (HOBO .O, .text=18 .data=28 .bss=64 syms=5 rels=4)
---- TEST 4: Listing /ASM/HELLO.LST ---
-   1                        ; Sample standalone hobbyOS .BIN assembled natively with ASM.EXE
-   2                        [BITS 16]
-   3                        CPU 8086
-   4                        ORG 0x0000
-   5                        
-   6                        %include "defs.inc"
-   1                        ; hobbyOS syscall definitions for ASM.EXE
-   2                        %define SYS_EXIT  0x00
-   3                        %define SYS_PUTC  0x01
-   4                        %define SYS_PUTS  0x02
-   5                        %define OS_INT    0x21
-   7                        
-   8                        LF equ 10
-   9                        
-  10                        start:
-  11 0000 BE3700                mov si, banner
-  12 0003 E82600                call print_str
-  13                        
-  14                            ; Quick arithmetic & loop self-check: sum 1..10 = 55
-  15 0006 31C0                  xor ax, ax
-  16 0008 B90A00                mov cx, 10
-  17                        .sum_loop:
-  18 000B 01C8                  add ax, cx
-  19 000D E2FC                  loop .sum_loop
-  20 000F 83F837                cmp ax, 55
-  21 0012 750C                  jne .fail
-  22                        
-  23 0014 BE5B00                mov si, ok_msg
-  24 0017 E81200                call print_str
-  25 001A B000                  mov al, 0
-  26 001C B400                  mov ah, SYS_EXIT
-  27 001E CD21                  int OS_INT
-  28                        
-  29                        .fail:
-  30 0020 BE8700                mov si, err_msg
-  31 0023 E80600                call print_str
-  32 0026 B001                  mov al, 1
-  33 0028 B400                  mov ah, SYS_EXIT
-  34 002A CD21                  int OS_INT
-  35                        
-  36                        print_str:
-  37 002C 50                    push ax
-  38 002D 53                    push bx
-  39 002E 89F3                  mov bx, si
-  40 0030 B402                  mov ah, SYS_PUTS
-  41 0032 CD21                  int OS_INT
-  42 0034 5B                    pop bx
-  43 0035 58                    pop ax
-  44 0036 C3                    ret
-  45                        
-  46 0037 48656C6C6F206672+ banner:  db "Hello from native hobbyOS ASM.EXE!", LF, 0
-  47 005B 38303836206C6F6F+ ok_msg:  db "8086 loop/ALU check: PASS (sum 1..10 = 55)", LF, 0
-  48 0087 38303836206C6F6F+ err_msg: db "8086 loop/ALU check: FAIL", LF, 0
+=== Test 0: ASM HELLO.ASM ===
+[P1 L1]
+[P1 L1]
+[P2 L1]
+[P2 L1]
+Assembled /ASM/HELLO.ASM -> /HELLO2.BIN (BIN, 162 bytes, 8 syms)
+HELLO exit: 0
+=== Test 1: ASM FORTH.ASM ===
+[P1 L1]
+[P1 L100]
+[P1 L200]
+[P1 L300]
+[P1 L400]
+[P1 L500]
+[P1 L600]
+[P1 L700]
+[P1 L800]
+[P1 L900]
+[P1 L1000]
+[P1 L1100]
+[P1 L1200]
+[P1 L1300]
+[P1 L1400]
+[P1 L1500]
+[P2 L1]
+[P2 L100]
+[P2 L200]
+[P2 L300]
+[P2 L400]
+[P2 L500]
+[P2 L600]
+[P2 L700]
+[P2 L800]
+[P2 L900]
+[P2 L1000]
+[P2 L1100]
+[P2 L1200]
+[P2 L1300]
+[P2 L1400]
+[P2 L1500]
+Assembled /ASM/FORTH.ASM -> /FORTH2.BIN (BIN, 3866 bytes, 417 syms)
+FORTH exit: 0
+JONESFORTH (8088 16-bit)
+Type 'bye' to exit, 'words' for dictionary.
+42 42 FORTH2 exit: 0
 System ready.
 
 hobbyOS User-Space Shell (/BIN/SHELL.BIN). Type 'help' for commands.
