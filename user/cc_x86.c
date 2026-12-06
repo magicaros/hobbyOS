@@ -462,6 +462,22 @@ void cc_x86_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes)
                 asm_out_puts("    push dx\n    push ax\n");
                 break;
 
+            case IR_CALL_IND:
+                asm_out_puts("    pop bx\n    call bx\n");
+                if (ins.arg2 > 0) {
+                    asm_out_puts("    add sp, "); asm_out_uint((uint16_t)(ins.arg2 * 2u)); asm_out_putc('\n');
+                }
+                asm_out_puts("    push ax\n");
+                break;
+
+            case IR_CALL_IND32:
+                asm_out_puts("    pop bx\n    call bx\n");
+                if (ins.arg2 > 0) {
+                    asm_out_puts("    add sp, "); asm_out_uint((uint16_t)(ins.arg2 * 2u)); asm_out_putc('\n');
+                }
+                asm_out_puts("    push dx\n    push ax\n");
+                break;
+
             case IR_RET32:
                 asm_out_puts("    pop ax\n    pop dx\n    jmp .epilogue\n");
                 break;

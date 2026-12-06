@@ -188,6 +188,7 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		c/ctest.c:/C/CTEST.C \
 		c/p2lib.c:/C/P2LIB.C \
 		c/p2main.c:/C/P2MAIN.C \
+		c/p2btest.c:/C/P2BTEST.C \
 		asm/defs.inc:/ASM/DEFS.INC \
 		asm/hello.asm:/ASM/HELLO.ASM \
 		asm/objtest.asm:/ASM/OBJTEST.ASM \

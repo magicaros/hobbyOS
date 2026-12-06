@@ -46,18 +46,27 @@ static void far_strcpy_from_near(char __far *dst, const char *src, int max_len) 
  * ========================================================================= */
 static cc_type_t make_type(uint8_t base, uint8_t ptr, int16_t sid, uint16_t arr) {
     cc_type_t t;
-    t.base      = base;
-    t.ptr_depth = ptr;
-    t.struct_id = sid;
-    t.array_len = arr;
+    t.base        = base;
+    t.ptr_depth   = ptr;
+    t.is_func_ptr = 0;
+    t.pad         = 0;
+    t.struct_id   = sid;
+    t.array_len   = arr;
+    t.array_len2  = 0;
     return t;
 }
 
 uint16_t cc_elem_size(cc_type_t t) {
     if (t.array_len > 0) {
+        if (t.array_len2 > 0) {
+            t.array_len  = t.array_len2;
+            t.array_len2 = 0;
+            return cc_type_size(t);
+        }
         t.array_len = 0;
         return cc_type_size(t);
     }
+    if (t.is_func_ptr) return 2;
     if (t.ptr_depth > 1) return 2;
     if (t.ptr_depth == 1) {
         t.ptr_depth = 0;
@@ -69,7 +78,7 @@ uint16_t cc_elem_size(cc_type_t t) {
 
 uint16_t cc_type_size(cc_type_t t) {
     uint16_t base_sz;
-    if (t.ptr_depth > 0) {
+    if (t.is_func_ptr || t.ptr_depth > 0) {
         base_sz = 2;
     } else if (t.base == TY_CHAR || t.base == TY_UCHAR) {
         base_sz = 1;
@@ -82,17 +91,21 @@ uint16_t cc_type_size(cc_type_t t) {
     } else {
         base_sz = 0;
     }
-    if (t.array_len > 0) return (uint16_t)(base_sz * t.array_len);
+    if (t.array_len > 0) {
+        uint16_t sz = (uint16_t)(base_sz * t.array_len);
+        if (t.array_len2 > 0) sz = (uint16_t)(sz * t.array_len2);
+        return sz;
+    }
     return base_sz;
 }
 
 int cc_type_is_unsigned(cc_type_t t) {
-    if (t.ptr_depth > 0 || t.array_len > 0) return 1;
+    if (t.is_func_ptr || t.ptr_depth > 0 || t.array_len > 0) return 1;
     return (t.base == TY_UCHAR || t.base == TY_UINT || t.base == TY_ULONG);
 }
 
 int cc_type_is_long(cc_type_t t) {
-    return (t.ptr_depth == 0 && t.array_len == 0 &&
+    return (!t.is_func_ptr && t.ptr_depth == 0 && t.array_len == 0 &&
             (t.base == TY_LONG || t.base == TY_ULONG));
 }
 
@@ -264,6 +277,7 @@ static int add_lsym(const char *name, cc_type_t type, int16_t bp_off) {
     far_strcpy_from_near(g_cc.lsyms[idx].name, name, CC_NAME_LEN);
     g_cc.lsyms[idx].type        = type;
     g_cc.lsyms[idx].bp_off      = bp_off;
+    g_cc.lsyms[idx].static_gsym = -1;
     g_cc.lsyms[idx].scope_depth = g_cc.scope_depth;
     return idx;
 }
@@ -296,7 +310,7 @@ static int expect(uint8_t tk, const char *what) {
 static int is_type_start(void) {
     uint8_t t = g_cc.tok;
     if (t == TK_VOID || t == TK_CHAR || t == TK_SHORT || t == TK_INT || t == TK_LONG ||
-        t == TK_UNSIGNED || t == TK_SIGNED || t == TK_STRUCT || t == TK_ENUM ||
+        t == TK_UNSIGNED || t == TK_SIGNED || t == TK_STRUCT || t == TK_UNION || t == TK_ENUM ||
         t == TK_STATIC || t == TK_EXTERN || t == TK_CONST || t == TK_TYPEDEF) {
         return 1;
     }
@@ -388,7 +402,47 @@ static int16_t parse_const_expr(void) {
  * ========================================================================= */
 static cc_type_t parse_base_type(uint8_t *out_static, uint8_t *out_extern, uint8_t *out_typedef);
 
-static int parse_struct_def(void) {
+/* Skip balanced (...) parameter list in function-pointer declarators */
+static void skip_paren_list(void) {
+    int depth = 0;
+    if (g_cc.tok != TK_LPAREN) return;
+    depth = 1;
+    cc_lex_next();
+    while (depth > 0 && g_cc.tok != TK_EOF) {
+        if (g_cc.tok == TK_LPAREN) depth++;
+        else if (g_cc.tok == TK_RPAREN) depth--;
+        cc_lex_next();
+    }
+}
+
+/* Parse declarator: handles *ptrs, (*fn_ptr)(...), name, and [N] / [R][C] */
+static int parse_declarator(cc_type_t *t, char *out_name) {
+    out_name[0] = '\0';
+    while (g_cc.tok == TK_STAR) { t->ptr_depth++; cc_lex_next(); }
+    if (g_cc.tok == TK_LPAREN) {
+        /* Function pointer declarator: (*name)(params) or (*name[N])(params) */
+        cc_lex_next();
+        if (g_cc.tok == TK_STAR) cc_lex_next();
+        if (g_cc.tok != TK_IDENT) { cc_error("Expected function pointer name"); return 0; }
+        cc_strcpy(out_name, g_cc.tok_str, CC_NAME_LEN);
+        cc_lex_next();
+        if (g_cc.tok == TK_LBRACK) {
+            cc_lex_next();
+            if (g_cc.tok != TK_RBRACK) t->array_len = (uint16_t)parse_const_expr();
+            expect(TK_RBRACK, "']'");
+        }
+        expect(TK_RPAREN, "')'");
+        t->is_func_ptr = 1;
+        if (g_cc.tok == TK_LPAREN) skip_paren_list();
+        return 1;
+    }
+    if (g_cc.tok != TK_IDENT) return 0;
+    cc_strcpy(out_name, g_cc.tok_str, CC_NAME_LEN);
+    cc_lex_next();
+    return 1;
+}
+
+static int parse_struct_def(int is_union) {
     char sname[CC_NAME_LEN];
     int sid = -1;
     sname[0] = '\0';
@@ -400,7 +454,7 @@ static int parse_struct_def(void) {
     }
     if (sid < 0) {
         if (g_cc.struct_count >= CC_MAX_STRUCTS) {
-            cc_error("Too many struct definitions");
+            cc_error("Too many struct/union definitions");
             return 0;
         }
         sid = (int)g_cc.struct_count++;
@@ -413,6 +467,7 @@ static int parse_struct_def(void) {
 
     if (g_cc.tok == TK_LBRACE) {
         uint16_t cur_off = 0;
+        uint16_t max_sz  = 0;
         cc_lex_next();
         g_cc.structs[sid].field_start = g_cc.field_count;
         g_cc.structs[sid].field_count = 0;
@@ -421,23 +476,30 @@ static int parse_struct_def(void) {
             for (;;) {
                 cc_type_t ft = base;
                 char fname[CC_NAME_LEN];
-                while (g_cc.tok == TK_STAR) { ft.ptr_depth++; cc_lex_next(); }
-                if (g_cc.tok != TK_IDENT) { cc_error("Expected struct member name"); break; }
-                cc_strcpy(fname, g_cc.tok_str, CC_NAME_LEN);
-                cc_lex_next();
+                if (!parse_declarator(&ft, fname)) { cc_error("Expected struct/union member name"); break; }
                 if (g_cc.tok == TK_LBRACK) {
                     cc_lex_next();
                     ft.array_len = (uint16_t)parse_const_expr();
                     expect(TK_RBRACK, "']'");
+                    if (g_cc.tok == TK_LBRACK) {
+                        cc_lex_next();
+                        ft.array_len2 = (uint16_t)parse_const_expr();
+                        expect(TK_RBRACK, "']'");
+                    }
                 }
                 if (g_cc.field_count >= CC_MAX_FIELDS) {
-                    cc_error("Too many struct fields");
+                    cc_error("Too many struct/union fields");
                 } else {
                     uint16_t fidx = g_cc.field_count++;
+                    uint16_t fsz  = cc_type_size(ft);
                     far_strcpy_from_near(g_cc.fields[fidx].name, fname, CC_NAME_LEN);
                     g_cc.fields[fidx].type   = ft;
-                    g_cc.fields[fidx].offset = cur_off;
-                    cur_off = (uint16_t)(cur_off + cc_type_size(ft));
+                    g_cc.fields[fidx].offset = is_union ? 0u : cur_off;
+                    if (is_union) {
+                        if (fsz > max_sz) max_sz = fsz;
+                    } else {
+                        cur_off = (uint16_t)(cur_off + fsz);
+                    }
                     g_cc.structs[sid].field_count++;
                 }
                 if (g_cc.tok == TK_COMMA) { cc_lex_next(); continue; }
@@ -446,7 +508,7 @@ static int parse_struct_def(void) {
             expect(TK_SEMI, "';'");
         }
         expect(TK_RBRACE, "'}'");
-        g_cc.structs[sid].size    = cur_off;
+        g_cc.structs[sid].size    = is_union ? max_sz : cur_off;
         g_cc.structs[sid].defined = 1;
     }
     return sid;
@@ -508,10 +570,11 @@ static cc_type_t parse_base_type(uint8_t *out_static, uint8_t *out_extern, uint8
             cc_lex_next();
             continue;
         }
-        if (g_cc.tok == TK_STRUCT) {
+        if (g_cc.tok == TK_STRUCT || g_cc.tok == TK_UNION) {
+            int is_u = (g_cc.tok == TK_UNION);
             int sid;
             cc_lex_next();
-            sid = parse_struct_def();
+            sid = parse_struct_def(is_u);
             t = make_type(TY_STRUCT, 0, (int16_t)sid, 0);
             got_type = 1;
             break;
@@ -624,60 +687,67 @@ static cc_val_t parse_primary(void) {
         cc_strcpy(name, g_cc.tok_str, CC_NAME_LEN);
         cc_lex_next();
 
-        /* Function call? */
+        /* Direct function call? (Only if NOT a local/global function-pointer variable) */
         if (g_cc.tok == TK_LPAREN) {
-            uint16_t arg_start[12], arg_end[12];
-            uint8_t nargs = 0, arg_words = 0;
-            int gidx = cc_find_gsym(name);
-            if (gidx < 0) {
-                /* Implicit extern int func() */
-                gidx = add_gsym(name, make_type(TY_INT, 0, -1, 0), SYM_FUNC);
-                if (gidx >= 0) g_cc.gsyms[gidx].is_extern = 1;
-            }
-            cc_lex_next(); /* consume '(' */
-            while (g_cc.tok != TK_RPAREN && g_cc.tok != TK_EOF) {
-                cc_val_t av;
-                if (nargs >= 12) { cc_error("Too many function arguments (max 12)"); break; }
-                arg_start[nargs] = g_cc.ir_count;
-                av = parse_assign();
-                val_to_rval(&av);
-                arg_end[nargs] = g_cc.ir_count;
-                arg_words = (uint8_t)(arg_words + (cc_type_is_long(av.type) ? 2u : 1u));
-                nargs++;
-                if (g_cc.tok == TK_COMMA) cc_lex_next();
-                else break;
-            }
-            expect(TK_RPAREN, "')'");
+            int lidx = find_lsym(name);
+            int gidx = (lidx < 0) ? cc_find_gsym(name) : -1;
+            int is_fp_var = (lidx >= 0 && g_cc.lsyms[lidx].type.is_func_ptr) ||
+                            (gidx >= 0 && g_cc.gsyms[gidx].kind == SYM_VAR && g_cc.gsyms[gidx].type.is_func_ptr);
+            if (!is_fp_var) {
+                uint16_t arg_start[12], arg_end[12];
+                uint8_t nargs = 0, arg_words = 0;
+                if (gidx < 0) {
+                    gidx = add_gsym(name, make_type(TY_INT, 0, -1, 0), SYM_FUNC);
+                    if (gidx >= 0) g_cc.gsyms[gidx].is_extern = 1;
+                }
+                cc_lex_next(); /* consume '(' */
+                while (g_cc.tok != TK_RPAREN && g_cc.tok != TK_EOF) {
+                    cc_val_t av;
+                    if (nargs >= 12) { cc_error("Too many function arguments (max 12)"); break; }
+                    arg_start[nargs] = g_cc.ir_count;
+                    av = parse_assign();
+                    val_to_rval(&av);
+                    arg_end[nargs] = g_cc.ir_count;
+                    arg_words = (uint8_t)(arg_words + (cc_type_is_long(av.type) ? 2u : 1u));
+                    nargs++;
+                    if (g_cc.tok == TK_COMMA) cc_lex_next();
+                    else break;
+                }
+                expect(TK_RPAREN, "')'");
 
-            /* Reorder argument IR slices so args are pushed right-to-left (cdecl) */
-            if (nargs >= 2) {
-                uint8_t k;
-                for (k = 0; k < nargs; k++) {
-                    if (arg_end[k] > arg_start[k]) {
-                        reverse_ir_range(arg_start[k], (uint16_t)(arg_end[k] - 1u));
+                if (nargs >= 2) {
+                    uint8_t k;
+                    for (k = 0; k < nargs; k++) {
+                        if (arg_end[k] > arg_start[k]) {
+                            reverse_ir_range(arg_start[k], (uint16_t)(arg_end[k] - 1u));
+                        }
+                    }
+                    if (arg_end[nargs - 1] > arg_start[0]) {
+                        reverse_ir_range(arg_start[0], (uint16_t)(arg_end[nargs - 1] - 1u));
                     }
                 }
-                if (arg_end[nargs - 1] > arg_start[0]) {
-                    reverse_ir_range(arg_start[0], (uint16_t)(arg_end[nargs - 1] - 1u));
-                }
-            }
 
-            v.type = (gidx >= 0) ? g_cc.gsyms[gidx].type : make_type(TY_INT, 0, -1, 0);
-            emit_ir(cc_type_is_long(v.type) ? IR_CALL32 : IR_CALL, (int16_t)gidx, arg_words);
-            v.is_lval = 0;
-            return v;
+                v.type = (gidx >= 0) ? g_cc.gsyms[gidx].type : make_type(TY_INT, 0, -1, 0);
+                emit_ir(cc_type_is_long(v.type) ? IR_CALL32 : IR_CALL, (int16_t)gidx, arg_words);
+                v.is_lval = 0;
+                return v;
+            }
         }
 
-        /* Local variable / parameter */
+        /* Local variable / parameter (or static local) */
         idx = find_lsym(name);
         if (idx >= 0) {
-            emit_ir(IR_ADDR_LOCAL, g_cc.lsyms[idx].bp_off, 0);
+            if (g_cc.lsyms[idx].static_gsym >= 0) {
+                emit_ir(IR_ADDR_GLOBAL, g_cc.lsyms[idx].static_gsym, 0);
+            } else {
+                emit_ir(IR_ADDR_LOCAL, g_cc.lsyms[idx].bp_off, 0);
+            }
             v.type    = g_cc.lsyms[idx].type;
             v.is_lval = 1;
             return v;
         }
 
-        /* Global variable or enum constant */
+        /* Global variable, function address, or enum constant */
         idx = cc_find_gsym(name);
         if (idx >= 0) {
             if (g_cc.gsyms[idx].kind == SYM_ENUM) {
@@ -687,8 +757,13 @@ static cc_val_t parse_primary(void) {
                 return v;
             }
             emit_ir(IR_ADDR_GLOBAL, (int16_t)idx, 0);
-            v.type    = g_cc.gsyms[idx].type;
-            v.is_lval = (uint8_t)(g_cc.gsyms[idx].kind == SYM_VAR ? 1 : 0);
+            v.type = g_cc.gsyms[idx].type;
+            if (g_cc.gsyms[idx].kind == SYM_FUNC) {
+                v.type.is_func_ptr = 1;
+                v.is_lval = 0;
+            } else {
+                v.is_lval = 1;
+            }
             return v;
         }
 
@@ -702,18 +777,94 @@ static cc_val_t parse_primary(void) {
     return v;
 }
 
+/* Emit indirect function call through a function-pointer expression in IR[v_start..v_end) */
+static cc_val_t parse_indirect_call(uint16_t v_start, cc_val_t v) {
+    uint16_t v_end, args_start, args_end;
+    uint16_t arg_start[12], arg_end[12];
+    uint8_t nargs = 0, arg_words = 0;
+
+    val_to_rval(&v);
+    v_end = g_cc.ir_count;
+    args_start = v_end;
+
+    cc_lex_next(); /* consume '(' */
+    while (g_cc.tok != TK_RPAREN && g_cc.tok != TK_EOF) {
+        cc_val_t av;
+        if (nargs >= 12) { cc_error("Too many function arguments (max 12)"); break; }
+        arg_start[nargs] = g_cc.ir_count;
+        av = parse_assign();
+        val_to_rval(&av);
+        arg_end[nargs] = g_cc.ir_count;
+        arg_words = (uint8_t)(arg_words + (cc_type_is_long(av.type) ? 2u : 1u));
+        nargs++;
+        if (g_cc.tok == TK_COMMA) cc_lex_next();
+        else break;
+    }
+    expect(TK_RPAREN, "')'");
+    args_end = g_cc.ir_count;
+
+    /* Reorder argument slices right-to-left */
+    if (nargs >= 2) {
+        uint8_t k;
+        for (k = 0; k < nargs; k++) {
+            if (arg_end[k] > arg_start[k]) {
+                reverse_ir_range(arg_start[k], (uint16_t)(arg_end[k] - 1u));
+            }
+        }
+        if (args_end > args_start) {
+            reverse_ir_range(args_start, (uint16_t)(args_end - 1u));
+        }
+    }
+
+    /* Rotate callee IR [v_start..v_end) to AFTER args so callee addr is on top of stack */
+    if (v_end > v_start && args_end > args_start) {
+        reverse_ir_range(v_start, (uint16_t)(v_end - 1u));
+        reverse_ir_range(args_start, (uint16_t)(args_end - 1u));
+        reverse_ir_range(v_start, (uint16_t)(args_end - 1u));
+    }
+
+    v.type.is_func_ptr = 0;
+    emit_ir(cc_type_is_long(v.type) ? IR_CALL_IND32 : IR_CALL_IND, 0, arg_words);
+    v.is_lval = 0;
+    return v;
+}
+
 static cc_val_t parse_postfix(void) {
+    uint16_t v_start = g_cc.ir_count;
     cc_val_t v = parse_primary();
     for (;;) {
+        if (g_cc.tok == TK_LPAREN && v.type.is_func_ptr) {
+            v = parse_indirect_call(v_start, v);
+            continue;
+        }
         if (g_cc.tok == TK_LBRACK) {
             cc_val_t idx;
             uint16_t esz;
+            if (v.type.array_len > 0 && v.type.array_len2 > 0) {
+                /* 2D array first index: row stride = array_len2 * base_elem_size */
+                esz = cc_elem_size(v.type);
+                cc_lex_next();
+                idx = parse_expr();
+                val_to_rval(&idx);
+                if (cc_type_is_long(idx.type)) emit_ir(IR_TRUNC32_16, 0, 0);
+                expect(TK_RBRACK, "']'");
+                if (esz > 1) {
+                    emit_ir(IR_CONST, (int16_t)esz, 0);
+                    emit_ir(IR_MUL, 0, 0);
+                }
+                emit_ir(IR_ADD, 0, 0);
+                v.type.array_len  = v.type.array_len2;
+                v.type.array_len2 = 0;
+                v.is_lval = 1;
+                continue;
+            }
             val_to_rval(&v);
             if (!cc_type_is_ptr_or_arr(v.type)) cc_error("Subscript requires pointer or array");
             esz = cc_elem_size(v.type);
             cc_lex_next();
             idx = parse_expr();
             val_to_rval(&idx);
+            if (cc_type_is_long(idx.type)) emit_ir(IR_TRUNC32_16, 0, 0);
             expect(TK_RBRACK, "']'");
             if (esz > 1) {
                 emit_ir(IR_CONST, (int16_t)esz, 0);
@@ -834,6 +985,11 @@ static cc_val_t parse_unary(void) {
         cc_lex_next();
         v = parse_unary();
         val_to_rval(&v);
+        if (v.type.is_func_ptr) {
+            /* Dereferencing a function pointer (*fn) yields the same function pointer */
+            v.is_lval = 0;
+            return v;
+        }
         if (v.type.ptr_depth == 0) cc_error("Cannot dereference non-pointer");
         else v.type.ptr_depth--;
         v.is_lval = 1;
@@ -914,8 +1070,15 @@ static cc_val_t parse_unary(void) {
             return v;
         }
         /* Not a type: normal parenthesized expression (plus postfix!) */
-        v = parse_expr();
-        expect(TK_RPAREN, "')'");
+        {
+            uint16_t p_start = g_cc.ir_count;
+            v = parse_expr();
+            expect(TK_RPAREN, "')'");
+            if (g_cc.tok == TK_LPAREN && v.type.is_func_ptr) {
+                v = parse_indirect_call(p_start, v);
+                return v;
+            }
+        }
         /* Allow postfix ops like (p)->x or (a+1)[0] */
         if (g_cc.tok == TK_LBRACK || g_cc.tok == TK_DOT || g_cc.tok == TK_ARROW) {
             /* Handle common postfix directly */
@@ -1331,39 +1494,229 @@ static cc_val_t parse_expr(void) {
  * ========================================================================= */
 static void parse_stmt(void);
 
+static uint16_t s_static_id = 0;
+
+static void make_static_local_name(const char *vname, char *out, int max_len) {
+    char num[8];
+    int nk = 0, k = 0, i = 0;
+    uint16_t id = ++s_static_id;
+    out[k++] = 'L';
+    while (id > 0 && nk < 6) { num[nk++] = (char)('0' + (id % 10u)); id /= 10u; }
+    while (nk > 0 && k < max_len - 2) out[k++] = num[--nk];
+    if (k < max_len - 2) out[k++] = '_';
+    while (vname[i] && k < max_len - 1) out[k++] = vname[i++];
+    out[k] = '\0';
+}
+
 static void parse_local_decl(void) {
-    cc_type_t base = parse_base_type(0, 0, 0);
+    uint8_t is_static = 0;
+    cc_type_t base = parse_base_type(&is_static, 0, 0);
     if (g_cc.tok == TK_SEMI) { cc_lex_next(); return; }
     for (;;) {
         cc_type_t vt = base;
         char vname[CC_NAME_LEN];
-        uint16_t sz;
-        int16_t off;
-        while (g_cc.tok == TK_STAR) { vt.ptr_depth++; cc_lex_next(); }
-        if (g_cc.tok != TK_IDENT) { cc_error("Expected local variable name"); break; }
-        cc_strcpy(vname, g_cc.tok_str, CC_NAME_LEN);
-        cc_lex_next();
+        int has_arr = 0;
+        if (!parse_declarator(&vt, vname)) { cc_error("Expected local variable name"); break; }
         if (g_cc.tok == TK_LBRACK) {
+            has_arr = 1;
             cc_lex_next();
-            vt.array_len = (uint16_t)parse_const_expr();
+            if (g_cc.tok != TK_RBRACK) vt.array_len = (uint16_t)parse_const_expr();
             expect(TK_RBRACK, "']'");
+            if (g_cc.tok == TK_LBRACK) {
+                cc_lex_next();
+                vt.array_len2 = (uint16_t)parse_const_expr();
+                expect(TK_RBRACK, "']'");
+            }
         }
-        sz = cc_type_size(vt);
-        if (sz < 2) sz = 2; /* keep stack word-aligned */
-        sz = (uint16_t)((sz + 1u) & 0xFFFEu);
-        g_cc.local_bytes = (uint16_t)(g_cc.local_bytes + sz);
-        off = (int16_t)(-(int16_t)g_cc.local_bytes);
-        add_lsym(vname, vt, off);
 
-        if (g_cc.tok == TK_ASSIGN) {
-            cc_val_t rv;
-            cc_lex_next();
-            emit_ir(IR_ADDR_LOCAL, off, 0);
-            rv = parse_assign();
-            val_to_rval(&rv);
-            coerce_val(&rv, vt);
-            emit_store(vt);
-            emit_pop(vt);
+        if (is_static) {
+            /* Static local variable: backed by a unique private global in .data/.bss */
+            char gname[CC_NAME_LEN];
+            int has_init = 0, init_str_id = -1;
+            int16_t init_vals[64], init_hi[64];
+            uint16_t init_cnt = 0;
+            int gidx, lidx;
+
+            make_static_local_name(vname, gname, CC_NAME_LEN);
+            if (g_cc.tok == TK_ASSIGN) {
+                has_init = 1;
+                cc_lex_next();
+                if (g_cc.tok == TK_STR) {
+                    init_str_id = add_string_literal(g_cc.tok_str, g_cc.tok_str_len);
+                    if (has_arr && vt.array_len == 0) vt.array_len = (uint16_t)(g_cc.tok_str_len + 1u);
+                    cc_lex_next();
+                } else if (g_cc.tok == TK_LBRACE) {
+                    cc_lex_next();
+                    while (g_cc.tok != TK_RBRACE && g_cc.tok != TK_EOF) {
+                        if (init_cnt < 64) {
+                            int16_t v = parse_const_expr();
+                            init_vals[init_cnt] = v;
+                            init_hi[init_cnt]   = (int16_t)(v < 0 ? -1 : 0);
+                            init_cnt++;
+                        } else {
+                            parse_const_expr();
+                        }
+                        if (g_cc.tok == TK_COMMA) cc_lex_next();
+                        else break;
+                    }
+                    expect(TK_RBRACE, "'}'");
+                    if (has_arr && vt.array_len == 0) vt.array_len = init_cnt;
+                } else {
+                    int neg = 0;
+                    if (g_cc.tok == TK_MINUS) { neg = 1; cc_lex_next(); }
+                    if (g_cc.tok == TK_NUM && g_cc.tok_long) {
+                        uint16_t lo = (uint16_t)g_cc.tok_num;
+                        uint16_t hi = (uint16_t)g_cc.tok_num_hi;
+                        if (neg) { lo = (uint16_t)(0u - lo); hi = (uint16_t)(0u - hi - (lo != 0 ? 1u : 0u)); }
+                        init_vals[0] = (int16_t)lo;
+                        init_hi[0]   = (int16_t)hi;
+                        cc_lex_next();
+                    } else {
+                        int16_t v = parse_const_expr();
+                        if (neg) v = (int16_t)(-v);
+                        init_vals[0] = v;
+                        init_hi[0]   = (int16_t)(v < 0 ? -1 : 0);
+                    }
+                    init_cnt = 1;
+                }
+            }
+
+            gidx = add_gsym(gname, vt, SYM_VAR);
+            if (gidx >= 0) {
+                int elem_bytes = 2;
+                if (vt.ptr_depth == 0 && (vt.base == TY_CHAR || vt.base == TY_UCHAR)) elem_bytes = 1;
+                else if (vt.ptr_depth == 0 && (vt.base == TY_LONG || vt.base == TY_ULONG)) elem_bytes = 4;
+                g_cc.gsyms[gidx].is_static  = 1;
+                g_cc.gsyms[gidx].is_defined = 1;
+                cc_x86_emit_global_var(gname, 1, cc_type_size(vt),
+                                       has_init, init_vals, init_hi, init_cnt,
+                                       elem_bytes, init_str_id);
+            }
+            lidx = add_lsym(vname, vt, 0);
+            if (lidx >= 0) g_cc.lsyms[lidx].static_gsym = (int16_t)gidx;
+        } else if (g_cc.tok == TK_ASSIGN && (has_arr || (vt.ptr_depth == 0 && vt.base == TY_STRUCT))) {
+            /* Local array or struct initializer */
+            uint16_t sz;
+            int16_t off;
+            cc_lex_next(); /* consume '=' */
+
+            if (g_cc.tok == TK_STR && has_arr) {
+                /* char s[N] = "hello" or char s[] = "hello" */
+                uint16_t slen = g_cc.tok_str_len;
+                uint16_t k;
+                if (vt.array_len == 0) vt.array_len = (uint16_t)(slen + 1u);
+                sz = cc_type_size(vt);
+                if (sz < 2) sz = 2;
+                sz = (uint16_t)((sz + 1u) & 0xFFFEu);
+                g_cc.local_bytes = (uint16_t)(g_cc.local_bytes + sz);
+                off = (int16_t)(-(int16_t)g_cc.local_bytes);
+                add_lsym(vname, vt, off);
+                for (k = 0; k < vt.array_len; k++) {
+                    uint8_t ch = (k < slen) ? (uint8_t)g_cc.tok_str[k] : 0u;
+                    emit_ir(IR_ADDR_LOCAL, (int16_t)(off + (int16_t)k), 0);
+                    emit_ir(IR_CONST, (int16_t)ch, 0);
+                    emit_ir(IR_STORE8, 0, 0);
+                    emit_ir(IR_POP, 0, 0);
+                }
+                cc_lex_next();
+            } else if (g_cc.tok == TK_LBRACE) {
+                cc_lex_next(); /* consume '{' */
+                if (has_arr) {
+                    cc_type_t et = vt;
+                    uint16_t esz, k = 0;
+                    et.array_len = 0;
+                    et.array_len2 = 0;
+                    esz = cc_type_size(et);
+                    if (vt.array_len == 0) vt.array_len = 16; /* fallback if unsized */
+                    sz = cc_type_size(vt);
+                    if (sz < 2) sz = 2;
+                    sz = (uint16_t)((sz + 1u) & 0xFFFEu);
+                    g_cc.local_bytes = (uint16_t)(g_cc.local_bytes + sz);
+                    off = (int16_t)(-(int16_t)g_cc.local_bytes);
+                    add_lsym(vname, vt, off);
+                    while (g_cc.tok != TK_RBRACE && g_cc.tok != TK_EOF) {
+                        cc_val_t rv;
+                        emit_ir(IR_ADDR_LOCAL, (int16_t)(off + (int16_t)(k * esz)), 0);
+                        rv = parse_assign();
+                        val_to_rval(&rv);
+                        coerce_val(&rv, et);
+                        emit_store(et);
+                        emit_pop(et);
+                        k++;
+                        if (g_cc.tok == TK_COMMA) cc_lex_next();
+                        else break;
+                    }
+                    expect(TK_RBRACE, "'}'");
+                    /* Zero remaining array elements */
+                    {
+                        uint16_t total = vt.array_len2 > 0 ? (uint16_t)(vt.array_len * vt.array_len2) : vt.array_len;
+                        while (k < total) {
+                            emit_ir(IR_ADDR_LOCAL, (int16_t)(off + (int16_t)(k * esz)), 0);
+                            if (cc_type_is_long(et)) emit_const32(0, 0);
+                            else                     emit_ir(IR_CONST, 0, 0);
+                            emit_store(et);
+                            emit_pop(et);
+                            k++;
+                        }
+                    }
+                } else {
+                    /* Local struct initializer: Point p = { 5, 7, 'A' }; */
+                    int16_t sid = vt.struct_id;
+                    uint16_t fstart = g_cc.structs[sid].field_start;
+                    uint16_t fcnt   = g_cc.structs[sid].field_count;
+                    uint16_t k = 0;
+                    sz = cc_type_size(vt);
+                    if (sz < 2) sz = 2;
+                    sz = (uint16_t)((sz + 1u) & 0xFFFEu);
+                    g_cc.local_bytes = (uint16_t)(g_cc.local_bytes + sz);
+                    off = (int16_t)(-(int16_t)g_cc.local_bytes);
+                    add_lsym(vname, vt, off);
+                    while (g_cc.tok != TK_RBRACE && g_cc.tok != TK_EOF && k < fcnt) {
+                        cc_type_t ft = g_cc.fields[fstart + k].type;
+                        uint16_t foff = g_cc.fields[fstart + k].offset;
+                        cc_val_t rv;
+                        emit_ir(IR_ADDR_LOCAL, (int16_t)(off + (int16_t)foff), 0);
+                        rv = parse_assign();
+                        val_to_rval(&rv);
+                        coerce_val(&rv, ft);
+                        emit_store(ft);
+                        emit_pop(ft);
+                        k++;
+                        if (g_cc.tok == TK_COMMA) cc_lex_next();
+                        else break;
+                    }
+                    expect(TK_RBRACE, "'}'");
+                    while (k < fcnt) {
+                        cc_type_t ft = g_cc.fields[fstart + k].type;
+                        uint16_t foff = g_cc.fields[fstart + k].offset;
+                        emit_ir(IR_ADDR_LOCAL, (int16_t)(off + (int16_t)foff), 0);
+                        if (cc_type_is_long(ft)) emit_const32(0, 0);
+                        else                     emit_ir(IR_CONST, 0, 0);
+                        emit_store(ft);
+                        emit_pop(ft);
+                        k++;
+                    }
+                }
+            }
+        } else {
+            uint16_t sz = cc_type_size(vt);
+            int16_t off;
+            if (sz < 2) sz = 2;
+            sz = (uint16_t)((sz + 1u) & 0xFFFEu);
+            g_cc.local_bytes = (uint16_t)(g_cc.local_bytes + sz);
+            off = (int16_t)(-(int16_t)g_cc.local_bytes);
+            add_lsym(vname, vt, off);
+
+            if (g_cc.tok == TK_ASSIGN) {
+                cc_val_t rv;
+                cc_lex_next();
+                emit_ir(IR_ADDR_LOCAL, off, 0);
+                rv = parse_assign();
+                val_to_rval(&rv);
+                coerce_val(&rv, vt);
+                emit_store(vt);
+                emit_pop(vt);
+            }
         }
         if (g_cc.tok == TK_COMMA) { cc_lex_next(); continue; }
         break;
@@ -1653,14 +2006,11 @@ int cc_parse_translation_unit(void) {
         for (;;) {
             cc_type_t dt = base;
             char name[CC_NAME_LEN];
-            while (g_cc.tok == TK_STAR) { dt.ptr_depth++; cc_lex_next(); }
-            if (g_cc.tok != TK_IDENT) {
+            if (!parse_declarator(&dt, name)) {
                 cc_error("Expected top-level identifier");
                 cc_lex_next();
                 break;
             }
-            cc_strcpy(name, g_cc.tok_str, CC_NAME_LEN);
-            cc_lex_next();
 
             /* Typedef declaration */
             if (is_typedef) {
@@ -1711,11 +2061,8 @@ int cc_parse_translation_unit(void) {
                     }
                     while (g_cc.tok != TK_RPAREN && g_cc.tok != TK_EOF) {
                         cc_type_t pt = parse_base_type(0, 0, 0);
-                        while (g_cc.tok == TK_STAR) { pt.ptr_depth++; cc_lex_next(); }
-                        if (g_cc.tok == TK_IDENT) {
-                            char pname[CC_NAME_LEN];
-                            cc_strcpy(pname, g_cc.tok_str, CC_NAME_LEN);
-                            cc_lex_next();
+                        char pname[CC_NAME_LEN];
+                        if (parse_declarator(&pt, pname)) {
                             if (g_cc.tok == TK_LBRACK) {
                                 cc_lex_next();
                                 if (g_cc.tok != TK_RBRACK) parse_const_expr();
@@ -1776,6 +2123,11 @@ int cc_parse_translation_unit(void) {
                         dt.array_len = (uint16_t)parse_const_expr();
                     }
                     expect(TK_RBRACK, "']'");
+                    if (g_cc.tok == TK_LBRACK) {
+                        cc_lex_next();
+                        dt.array_len2 = (uint16_t)parse_const_expr();
+                        expect(TK_RBRACK, "']'");
+                    }
                 }
 
                 if (g_cc.tok == TK_ASSIGN) {

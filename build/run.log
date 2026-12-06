@@ -1,5 +1,5 @@
 #
-# 86Box v7.0 logfile, created 2026/12/05 18:58:49
+# 86Box v7.0 logfile, created 2026/12/06 17:33:54
 #
 # Emulator path: /usr/local/bin/
 # Global configuration file: /home/magicben/.local/share/86Box/86box_global.cfg
@@ -69,21 +69,19 @@ Line 2 appended via SYS_FILE_APPEND
   - PICS/ <DIR>
   - MODELS/ <DIR>
   - MUSIC/ <DIR>
-  - BOOT.SH (270 bytes)
+  - BOOT.SH (253 bytes)
   - KEYMAPS/ <DIR>
   - DOCS/ <DIR>
 [EXEC] /BIN/HELLO.BIN exited with code 0
 Keyboard layout set to FR (/KEYMAPS/FR.MAP)
 Running /BOOT.SH...
-=== Phase 2a Test: Multi-file + 32-bit long + File/Far I/O ===
-CC: Compiled /C/P2MAIN.C -> /C/P2MAIN.ASM
-Assembled /C/P2MAIN.ASM -> /C/P2MAIN.O (HOBO .O, .text=2089 .data=154 .bss=0 syms=124 rels=43)
-CC: Compiled /C/P2LIB.C -> /C/P2LIB.ASM
-Assembled /C/P2LIB.ASM -> /C/P2LIB.O (HOBO .O, .text=233 .data=4 .bss=0 syms=53 rels=4)
-Linked 5 obj(s) -> /P2TEST.BIN (BIN, 3545 bytes, .text=3387 .data=158 .bss=0)
-CC P2TEST exit: 0
-P2TEST: ALL PASSED! KERNEL.BIN=49295 bytes
-P2TEST exit: 0
+=== Phase 2b Test: /C/P2BTEST.C -> /P2BTEST.BIN ===
+CC: Compiled /C/P2BTEST.C -> /C/P2BTEST.ASM
+Assembled /C/P2BTEST.ASM -> /C/P2BTEST.O (HOBO .O, .text=2488 .data=73 .bss=0 syms=141 rels=13)
+Linked 4 obj(s) -> /P2BTEST.BIN (BIN, 3626 bytes, .text=3553 .data=73 .bss=0)
+CC P2BTEST exit: 0
+P2BTEST: ALL 6 PHASE 2B FEATURES PASSED!
+P2BTEST exit: 0
 System ready.
 
 hobbyOS User-Space Shell (/BIN/SHELL.BIN). Type 'help' for commands.

@@ -27,6 +27,7 @@ typedef struct {
 typedef struct {
     uint8_t parent_active;
     uint8_t this_active;
+    uint8_t ever_active;
     uint8_t saw_else;
 } pp_cond_t;
 
@@ -38,8 +39,9 @@ static int        s_cdepth = 0;
 
 /* Macro expansion pushback stack (4 levels) */
 #define MAC_STACK_MAX 4
+#define MAC_EXP_BUF   192
 typedef struct {
-    char    buf[CC_MACRO_VAL_LEN];
+    char    buf[MAC_EXP_BUF];
     uint8_t pos;
     uint8_t len;
 } mac_src_t;
@@ -100,7 +102,7 @@ int cc_find_macro(const char *name) {
     return -1;
 }
 
-int cc_define_macro(const char *name, const char *val) {
+int cc_define_fn_macro(const char *name, int8_t nparams, const char *val) {
     int idx = cc_find_macro(name);
     if (idx < 0) {
         if (g_cc.macro_count >= CC_MAX_MACROS) {
@@ -110,8 +112,13 @@ int cc_define_macro(const char *name, const char *val) {
         idx = (int)g_cc.macro_count++;
         far_strcpy_from_near(g_cc.macros[idx].name, name, CC_NAME_LEN);
     }
+    g_cc.macros[idx].nparams = nparams;
     far_strcpy_from_near(g_cc.macros[idx].val, val, CC_MACRO_VAL_LEN);
     return idx;
+}
+
+int cc_define_macro(const char *name, const char *val) {
+    return cc_define_fn_macro(name, -1, val);
 }
 
 void cc_undef_macro(const char *name) {
@@ -272,6 +279,137 @@ static void read_pp_line(char *buf, int max_len) {
     s_at_bol = 1;
 }
 
+/* =========================================================================
+ * Preprocessor #if / #elif Constant Expression Evaluator
+ * ========================================================================= */
+static int16_t pp_eval_lor(const char **pp);
+
+static void pp_skip_ws(const char **pp) {
+    while (**pp == ' ' || **pp == '\t') (*pp)++;
+}
+
+static int16_t pp_eval_primary(const char **pp) {
+    const char *p;
+    pp_skip_ws(pp);
+    p = *pp;
+
+    if (*p == '(') {
+        int16_t v;
+        *pp = p + 1;
+        v = pp_eval_lor(pp);
+        pp_skip_ws(pp);
+        if (**pp == ')') (*pp)++;
+        return v;
+    }
+    if (*p == '!') { *pp = p + 1; return (int16_t)(!pp_eval_primary(pp)); }
+    if (*p == '-') { *pp = p + 1; return (int16_t)(-pp_eval_primary(pp)); }
+    if (*p == '+') { *pp = p + 1; return pp_eval_primary(pp); }
+    if (*p == '~') { *pp = p + 1; return (int16_t)(~pp_eval_primary(pp)); }
+
+    if (is_digit(*p)) {
+        uint16_t v = 0;
+        if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+            p += 2;
+            while (hex_val(*p) >= 0) { v = (uint16_t)((v << 4) | (uint16_t)hex_val(*p)); p++; }
+        } else {
+            while (is_digit(*p)) { v = (uint16_t)(v * 10u + (uint16_t)(*p - '0')); p++; }
+        }
+        while (*p == 'u' || *p == 'U' || *p == 'l' || *p == 'L') p++;
+        *pp = p;
+        return (int16_t)v;
+    }
+
+    if (is_alpha(*p)) {
+        char id[CC_NAME_LEN];
+        int k = 0;
+        while (is_alnum(*p)) {
+            if (k < CC_NAME_LEN - 1) id[k++] = *p;
+            p++;
+        }
+        id[k] = '\0';
+        *pp = p;
+        if (cc_strcmp(id, "defined") == 0) {
+            int paren = 0;
+            char mname[CC_NAME_LEN];
+            int mk = 0;
+            pp_skip_ws(pp);
+            if (**pp == '(') { paren = 1; (*pp)++; pp_skip_ws(pp); }
+            while (is_alnum(**pp)) {
+                if (mk < CC_NAME_LEN - 1) mname[mk++] = **pp;
+                (*pp)++;
+            }
+            mname[mk] = '\0';
+            if (paren) { pp_skip_ws(pp); if (**pp == ')') (*pp)++; }
+            return (int16_t)(cc_find_macro(mname) >= 0 ? 1 : 0);
+        }
+        {
+            int midx = cc_find_macro(id);
+            if (midx >= 0 && g_cc.macros[midx].nparams < 0) {
+                char mv[CC_MACRO_VAL_LEN];
+                const char *mp = mv;
+                near_strcpy_from_far(mv, g_cc.macros[midx].val, CC_MACRO_VAL_LEN);
+                return pp_eval_lor(&mp);
+            }
+        }
+        return 0;
+    }
+    return 0;
+}
+
+static int16_t pp_eval_add(const char **pp) {
+    int16_t v = pp_eval_primary(pp);
+    for (;;) {
+        pp_skip_ws(pp);
+        if (**pp == '+')      { (*pp)++; v = (int16_t)(v + pp_eval_primary(pp)); }
+        else if (**pp == '-') { (*pp)++; v = (int16_t)(v - pp_eval_primary(pp)); }
+        else break;
+    }
+    return v;
+}
+
+static int16_t pp_eval_rel(const char **pp) {
+    int16_t v = pp_eval_add(pp);
+    for (;;) {
+        pp_skip_ws(pp);
+        if ((*pp)[0] == '=' && (*pp)[1] == '=')      { (*pp) += 2; v = (int16_t)(v == pp_eval_add(pp)); }
+        else if ((*pp)[0] == '!' && (*pp)[1] == '=') { (*pp) += 2; v = (int16_t)(v != pp_eval_add(pp)); }
+        else if ((*pp)[0] == '<' && (*pp)[1] == '=') { (*pp) += 2; v = (int16_t)(v <= pp_eval_add(pp)); }
+        else if ((*pp)[0] == '>' && (*pp)[1] == '=') { (*pp) += 2; v = (int16_t)(v >= pp_eval_add(pp)); }
+        else if ((*pp)[0] == '<')                    { (*pp) += 1; v = (int16_t)(v <  pp_eval_add(pp)); }
+        else if ((*pp)[0] == '>')                    { (*pp) += 1; v = (int16_t)(v >  pp_eval_add(pp)); }
+        else break;
+    }
+    return v;
+}
+
+static int16_t pp_eval_land(const char **pp) {
+    int16_t v = pp_eval_rel(pp);
+    for (;;) {
+        pp_skip_ws(pp);
+        if ((*pp)[0] == '&' && (*pp)[1] == '&') {
+            int16_t r;
+            (*pp) += 2;
+            r = pp_eval_rel(pp);
+            v = (int16_t)(v && r);
+        } else break;
+    }
+    return v;
+}
+
+static int16_t pp_eval_lor(const char **pp) {
+    int16_t v = pp_eval_land(pp);
+    for (;;) {
+        pp_skip_ws(pp);
+        if ((*pp)[0] == '|' && (*pp)[1] == '|') {
+            int16_t r;
+            (*pp) += 2;
+            r = pp_eval_land(pp);
+            v = (int16_t)(v || r);
+        } else break;
+    }
+    return v;
+}
+
 static void handle_preprocessor(void) {
     char line[192];
     const char *p;
@@ -293,7 +431,7 @@ static void handle_preprocessor(void) {
         char mname[CC_NAME_LEN];
         int mk = 0;
         uint8_t parent = (uint8_t)pp_active();
-        uint8_t def;
+        uint8_t def, act;
         while (is_alnum(*p)) {
             if (mk < CC_NAME_LEN - 1) mname[mk++] = *p;
             p++;
@@ -304,10 +442,50 @@ static void handle_preprocessor(void) {
             return;
         }
         def = (uint8_t)(cc_find_macro(mname) >= 0 ? 1 : 0);
+        act = (uint8_t)(parent && (is_n ? !def : def));
         s_cond[s_cdepth].parent_active = parent;
-        s_cond[s_cdepth].this_active   = (uint8_t)(parent && (is_n ? !def : def));
+        s_cond[s_cdepth].this_active   = act;
+        s_cond[s_cdepth].ever_active   = act;
         s_cond[s_cdepth].saw_else      = 0;
         s_cdepth++;
+        return;
+    }
+
+    if (cc_strcmp(dir, "if") == 0) {
+        uint8_t parent = (uint8_t)pp_active();
+        uint8_t act = 0;
+        if (s_cdepth >= CC_MAX_COND_DEPTH) {
+            cc_error("Maximum #if nesting exceeded");
+            return;
+        }
+        if (parent) {
+            const char *ep = p;
+            act = (uint8_t)(pp_eval_lor(&ep) != 0 ? 1 : 0);
+        }
+        s_cond[s_cdepth].parent_active = parent;
+        s_cond[s_cdepth].this_active   = act;
+        s_cond[s_cdepth].ever_active   = act;
+        s_cond[s_cdepth].saw_else      = 0;
+        s_cdepth++;
+        return;
+    }
+
+    if (cc_strcmp(dir, "elif") == 0) {
+        if (s_cdepth <= 0) {
+            cc_error("#elif without matching #if");
+        } else if (s_cond[s_cdepth - 1].saw_else) {
+            cc_error("#elif after #else");
+        } else {
+            pp_cond_t *cf = &s_cond[s_cdepth - 1];
+            if (cf->parent_active && !cf->ever_active) {
+                const char *ep = p;
+                uint8_t act = (uint8_t)(pp_eval_lor(&ep) != 0 ? 1 : 0);
+                cf->this_active = act;
+                if (act) cf->ever_active = 1;
+            } else {
+                cf->this_active = 0;
+            }
+        }
         return;
     }
 
@@ -317,11 +495,10 @@ static void handle_preprocessor(void) {
         } else if (s_cond[s_cdepth - 1].saw_else) {
             cc_error("Duplicate #else");
         } else {
-            s_cond[s_cdepth - 1].saw_else = 1;
-            s_cond[s_cdepth - 1].this_active = (uint8_t)(
-                s_cond[s_cdepth - 1].parent_active &&
-                !s_cond[s_cdepth - 1].this_active
-            );
+            pp_cond_t *cf = &s_cond[s_cdepth - 1];
+            cf->saw_else = 1;
+            cf->this_active = (uint8_t)(cf->parent_active && !cf->ever_active);
+            if (cf->this_active) cf->ever_active = 1;
         }
         return;
     }
@@ -343,10 +520,74 @@ static void handle_preprocessor(void) {
             p++;
         }
         mname[mk] = '\0';
+        if (mk == 0) return;
+
+        /* Function-like macro: #define F(a, b) body (no space before '(') */
+        if (*p == '(') {
+            char pnames[CC_MAX_MACRO_ARGS][16];
+            int8_t nparams = 0;
+            p++;
+            while (*p && *p != ')') {
+                int pk = 0;
+                while (*p == ' ' || *p == '\t') p++;
+                if (*p == ')') break;
+                while (is_alnum(*p)) {
+                    if (nparams < CC_MAX_MACRO_ARGS && pk < 15) pnames[nparams][pk++] = *p;
+                    p++;
+                }
+                if (nparams < CC_MAX_MACRO_ARGS) {
+                    pnames[nparams][pk] = '\0';
+                    nparams++;
+                }
+                while (*p == ' ' || *p == '\t') p++;
+                if (*p == ',') p++;
+            }
+            if (*p == ')') p++;
+            while (*p == ' ' || *p == '\t') p++;
+
+            /* Encode body replacing parameter identifiers with markers 0x01..0x06 */
+            while (*p && vk < CC_MACRO_VAL_LEN - 1) {
+                if (*p == '"' || *p == '\'') {
+                    char q = *p;
+                    mval[vk++] = *p++;
+                    while (*p && vk < CC_MACRO_VAL_LEN - 1) {
+                        mval[vk++] = *p;
+                        if (*p == '\\' && p[1] && vk < CC_MACRO_VAL_LEN - 1) { p++; mval[vk++] = *p; }
+                        else if (*p == q) { p++; break; }
+                        p++;
+                    }
+                    continue;
+                }
+                if (is_alpha(*p)) {
+                    char id[CC_NAME_LEN];
+                    int ik = 0, pi, matched = -1;
+                    const char *start = p;
+                    while (is_alnum(*p)) {
+                        if (ik < CC_NAME_LEN - 1) id[ik++] = *p;
+                        p++;
+                    }
+                    id[ik] = '\0';
+                    for (pi = 0; pi < nparams; pi++) {
+                        if (cc_strcmp(id, pnames[pi]) == 0) { matched = pi; break; }
+                    }
+                    if (matched >= 0) {
+                        mval[vk++] = (char)(1 + matched);
+                    } else {
+                        while (start < p && vk < CC_MACRO_VAL_LEN - 1) mval[vk++] = *start++;
+                    }
+                    continue;
+                }
+                mval[vk++] = *p++;
+            }
+            mval[vk] = '\0';
+            cc_define_fn_macro(mname, nparams, mval);
+            return;
+        }
+
         while (*p == ' ' || *p == '\t') p++;
         while (*p && vk < CC_MACRO_VAL_LEN - 1) mval[vk++] = *p++;
         mval[vk] = '\0';
-        if (mk > 0) cc_define_macro(mname, mval);
+        cc_define_macro(mname, mval);
         return;
     }
 
@@ -421,6 +662,7 @@ static uint8_t lookup_keyword(const char *s) {
     if (cc_strcmp(s, "unsigned") == 0) return TK_UNSIGNED;
     if (cc_strcmp(s, "signed") == 0)   return TK_SIGNED;
     if (cc_strcmp(s, "struct") == 0)   return TK_STRUCT;
+    if (cc_strcmp(s, "union") == 0)    return TK_UNION;
     if (cc_strcmp(s, "typedef") == 0)  return TK_TYPEDEF;
     if (cc_strcmp(s, "enum") == 0)     return TK_ENUM;
     if (cc_strcmp(s, "static") == 0)   return TK_STATIC;
@@ -503,11 +745,81 @@ void cc_lex_next(void) {
             /* Expand #define macro if present */
             midx = cc_find_macro(g_cc.tok_str);
             if (midx >= 0 && s_mdepth < MAC_STACK_MAX) {
-                mac_src_t *ms = &s_mac[s_mdepth++];
-                near_strcpy_from_far(ms->buf, g_cc.macros[midx].val, CC_MACRO_VAL_LEN);
-                ms->pos = 0;
-                ms->len = (uint8_t)cc_strlen(ms->buf);
-                continue;
+                int8_t np = g_cc.macros[midx].nparams;
+                if (np < 0) {
+                    mac_src_t *ms = &s_mac[s_mdepth++];
+                    near_strcpy_from_far(ms->buf, g_cc.macros[midx].val, MAC_EXP_BUF);
+                    ms->pos = 0;
+                    ms->len = (uint8_t)cc_strlen(ms->buf);
+                    continue;
+                } else {
+                    /* Function-like macro: must be followed by '(' */
+                    int nc = raw_getc();
+                    while (nc == ' ' || nc == '\t') nc = raw_getc();
+                    if (nc == '(') {
+                        static char fargs[CC_MAX_MACRO_ARGS][48];
+                        int argc = 0, ak = 0, pdepth = 0;
+                        char quote = 0;
+                        int ch = raw_getc();
+                        while (ch >= 0) {
+                            if (quote) {
+                                if (argc < CC_MAX_MACRO_ARGS && ak < 47) fargs[argc][ak++] = (char)ch;
+                                if (ch == quote) quote = 0;
+                            } else if (ch == '"' || ch == '\'') {
+                                quote = (char)ch;
+                                if (argc < CC_MAX_MACRO_ARGS && ak < 47) fargs[argc][ak++] = (char)ch;
+                            } else if (ch == '(') {
+                                pdepth++;
+                                if (argc < CC_MAX_MACRO_ARGS && ak < 47) fargs[argc][ak++] = (char)ch;
+                            } else if (ch == ')') {
+                                if (pdepth == 0) {
+                                    if (argc < CC_MAX_MACRO_ARGS && (ak > 0 || argc > 0)) {
+                                        fargs[argc][ak] = '\0';
+                                        argc++;
+                                    }
+                                    break;
+                                }
+                                pdepth--;
+                                if (argc < CC_MAX_MACRO_ARGS && ak < 47) fargs[argc][ak++] = (char)ch;
+                            } else if (ch == ',' && pdepth == 0) {
+                                if (argc < CC_MAX_MACRO_ARGS) {
+                                    fargs[argc][ak] = '\0';
+                                    argc++;
+                                }
+                                ak = 0;
+                            } else {
+                                if (argc < CC_MAX_MACRO_ARGS && ak < 47) fargs[argc][ak++] = (char)ch;
+                            }
+                            ch = raw_getc();
+                        }
+                        /* Substitute 0x01..0x06 markers into macro pushback buffer */
+                        {
+                            mac_src_t *ms = &s_mac[s_mdepth++];
+                            char raw_body[CC_MACRO_VAL_LEN];
+                            int bi = 0, oi = 0;
+                            near_strcpy_from_far(raw_body, g_cc.macros[midx].val, CC_MACRO_VAL_LEN);
+                            while (raw_body[bi] && oi < MAC_EXP_BUF - 1) {
+                                uint8_t b = (uint8_t)raw_body[bi++];
+                                if (b >= 1 && b <= CC_MAX_MACRO_ARGS) {
+                                    int ai = (int)(b - 1);
+                                    if (ai < argc) {
+                                        const char *ap = fargs[ai];
+                                        while (*ap == ' ' || *ap == '\t') ap++;
+                                        while (*ap && oi < MAC_EXP_BUF - 1) ms->buf[oi++] = *ap++;
+                                    }
+                                } else {
+                                    ms->buf[oi++] = (char)b;
+                                }
+                            }
+                            ms->buf[oi] = '\0';
+                            ms->pos = 0;
+                            ms->len = (uint8_t)oi;
+                        }
+                        continue;
+                    } else {
+                        raw_ungetc(nc);
+                    }
+                }
             }
 
             g_cc.tok = lookup_keyword(g_cc.tok_str);

@@ -24,7 +24,8 @@
 #define CC_MAX_INCLUDES    6
 #define CC_MAX_COND_DEPTH  16
 #define CC_MAX_MACROS      192
-#define CC_MACRO_VAL_LEN   64
+#define CC_MACRO_VAL_LEN   128
+#define CC_MAX_MACRO_ARGS  6
 
 #define CC_MAX_GSYMS       512
 #define CC_MAX_LSYMS       128
@@ -48,7 +49,7 @@ enum {
 
     /* Keywords */
     TK_VOID, TK_CHAR, TK_SHORT, TK_INT, TK_LONG, TK_UNSIGNED, TK_SIGNED,
-    TK_STRUCT, TK_TYPEDEF, TK_ENUM, TK_STATIC, TK_EXTERN, TK_CONST,
+    TK_STRUCT, TK_UNION, TK_TYPEDEF, TK_ENUM, TK_STATIC, TK_EXTERN, TK_CONST,
     TK_IF, TK_ELSE, TK_WHILE, TK_DO, TK_FOR,
     TK_SWITCH, TK_CASE, TK_DEFAULT, TK_BREAK, TK_CONTINUE, TK_RETURN,
     TK_SIZEOF,
@@ -83,8 +84,11 @@ enum {
 typedef struct {
     uint8_t  base;        /* TY_* */
     uint8_t  ptr_depth;   /* 0 = value, 1 = T*, 2 = T**, ... */
+    uint8_t  is_func_ptr; /* 1 if function pointer returning (base, ptr_depth) */
+    uint8_t  pad;
     int16_t  struct_id;   /* >= 0 if base == TY_STRUCT */
-    uint16_t array_len;   /* > 0 if 1D array */
+    uint16_t array_len;   /* > 0 if 1D/2D array (outer dimension) */
+    uint16_t array_len2;  /* > 0 if 2D array (inner dimension) */
 } cc_type_t;
 
 typedef struct {
@@ -127,6 +131,7 @@ typedef struct {
     char      name[CC_NAME_LEN];
     cc_type_t type;
     int16_t   bp_off;     /* positive for params (+4,+6..), negative for locals (-2,-4..) */
+    int16_t   static_gsym;/* >= 0 if static local backed by global symbol */
     uint8_t   scope_depth;
 } cc_lsym_t;
 
@@ -177,6 +182,8 @@ enum {
     IR_ULT32, IR_ULE32, IR_UGT32, IR_UGE32,
     IR_JZ32, IR_JNZ32,
     IR_CALL32,       /* call _gsym[arg], clean arg2*2 bytes, push DX then AX */
+    IR_CALL_IND,     /* pop bx; call bx; clean arg2*2 bytes; push AX */
+    IR_CALL_IND32,   /* pop bx; call bx; clean arg2*2 bytes; push DX then AX */
     IR_RET32         /* pop AX, pop DX, jmp epilogue */
 };
 
@@ -187,8 +194,9 @@ typedef struct {
 } cc_ir_t;
 
 typedef struct {
-    char name[CC_NAME_LEN];
-    char val[CC_MACRO_VAL_LEN];
+    char   name[CC_NAME_LEN];
+    int8_t nparams;       /* -1 = object-like, 0..6 = function-like */
+    char   val[CC_MACRO_VAL_LEN];
 } cc_macro_t;
 
 typedef struct {
@@ -282,6 +290,7 @@ int  cc_lex_open(const char *path);
 void cc_lex_next(void);
 int  cc_find_macro(const char *name);
 int  cc_define_macro(const char *name, const char *val);
+int  cc_define_fn_macro(const char *name, int8_t nparams, const char *val);
 void cc_undef_macro(const char *name);
 
 /* =========================================================================
