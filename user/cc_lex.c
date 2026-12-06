@@ -44,6 +44,7 @@ typedef struct {
     char    buf[MAC_EXP_BUF];
     uint8_t pos;
     uint8_t len;
+    int     saved_ungot;
 } mac_src_t;
 
 static mac_src_t s_mac[MAC_STACK_MAX];
@@ -178,6 +179,11 @@ static int raw_getc(void) {
         mac_src_t *ms = &s_mac[s_mdepth - 1];
         if (ms->pos < ms->len) return (int)(uint8_t)ms->buf[ms->pos++];
         s_mdepth--;
+        if (ms->saved_ungot >= 0) {
+            int c = ms->saved_ungot;
+            ms->saved_ungot = -1;
+            return c;
+        }
     }
     while (s_fdepth > 0) {
         lex_file_t *lf = &s_files[s_fdepth - 1];
@@ -623,6 +629,19 @@ static void handle_preprocessor(void) {
             resolve_inc_rel(g_cc.cur_file, inc_name, try_path, CC_PATH_MAX);
             if (push_file(try_path)) return;
         }
+        /* Try basename in inc_dir first when path has directory prefix (e.g. "../include/hobbyos.h") */
+        {
+            const char *base = inc_name;
+            const char *q = inc_name;
+            while (*q) {
+                if (*q == '/' || *q == '\\' || *q == ':') base = q + 1;
+                q++;
+            }
+            if (base != inc_name && *base) {
+                join_inc_dir(g_cc.inc_dir, base, try_path, CC_PATH_MAX);
+                if (push_file(try_path)) return;
+            }
+        }
         join_inc_dir(g_cc.inc_dir, inc_name, try_path, CC_PATH_MAX);
         if (push_file(try_path)) return;
         if (push_file(inc_name)) return;
@@ -751,6 +770,8 @@ void cc_lex_next(void) {
                     near_strcpy_from_far(ms->buf, g_cc.macros[midx].val, MAC_EXP_BUF);
                     ms->pos = 0;
                     ms->len = (uint8_t)cc_strlen(ms->buf);
+                    ms->saved_ungot = s_ungot;
+                    s_ungot = -1;
                     continue;
                 } else {
                     /* Function-like macro: must be followed by '(' */
@@ -814,6 +835,7 @@ void cc_lex_next(void) {
                             ms->buf[oi] = '\0';
                             ms->pos = 0;
                             ms->len = (uint8_t)oi;
+                            ms->saved_ungot = -1;
                         }
                         continue;
                     } else {

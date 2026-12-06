@@ -1728,7 +1728,7 @@ static void parse_block(void) {
     uint16_t saved_lsyms = g_cc.lsym_count;
     expect(TK_LBRACE, "'{'");
     g_cc.scope_depth++;
-    while (g_cc.tok != TK_RBRACE && g_cc.tok != TK_EOF) {
+    while (g_cc.tok != TK_RBRACE && g_cc.tok != TK_EOF && g_cc.errors < 25) {
         if (is_type_start()) parse_local_decl();
         else                 parse_stmt();
     }
@@ -1994,7 +1994,7 @@ int cc_parse_translation_unit(void) {
     cc_x86_emit_header();
     cc_lex_next();
 
-    while (g_cc.tok != TK_EOF) {
+    while (g_cc.tok != TK_EOF && g_cc.errors < 25) {
         uint8_t is_static = 0, is_extern = 0, is_typedef = 0;
         cc_type_t base;
 

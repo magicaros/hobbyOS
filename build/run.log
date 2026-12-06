@@ -1,5 +1,5 @@
 #
-# 86Box v7.0 logfile, created 2026/12/06 17:33:54
+# 86Box v7.0 logfile, created 2026/12/06 19:14:45
 #
 # Emulator path: /usr/local/bin/
 # Global configuration file: /home/magicben/.local/share/86Box/86box_global.cfg
@@ -69,19 +69,25 @@ Line 2 appended via SYS_FILE_APPEND
   - PICS/ <DIR>
   - MODELS/ <DIR>
   - MUSIC/ <DIR>
-  - BOOT.SH (253 bytes)
+  - BOOT.SH (293 bytes)
   - KEYMAPS/ <DIR>
   - DOCS/ <DIR>
 [EXEC] /BIN/HELLO.BIN exited with code 0
 Keyboard layout set to FR (/KEYMAPS/FR.MAP)
 Running /BOOT.SH...
-=== Phase 2b Test: /C/P2BTEST.C -> /P2BTEST.BIN ===
+=== Peephole Verification: /C/P2BTEST.C & /C/KEYB.C ===
 CC: Compiled /C/P2BTEST.C -> /C/P2BTEST.ASM
-Assembled /C/P2BTEST.ASM -> /C/P2BTEST.O (HOBO .O, .text=2488 .data=73 .bss=0 syms=141 rels=13)
-Linked 4 obj(s) -> /P2BTEST.BIN (BIN, 3626 bytes, .text=3553 .data=73 .bss=0)
-CC P2BTEST exit: 0
+Assembled /C/P2BTEST.ASM -> /C/P2BTEST.O (HOBO .O, .text=1342 .data=197 .bss=0 syms=136 rels=18)
+Linked 4 obj(s) -> /P2BTEST.BIN (BIN, 2801 bytes, .text=2604 .data=197 .bss=0)
 P2BTEST: ALL 6 PHASE 2B FEATURES PASSED!
 P2BTEST exit: 0
+CC: Compiled /C/KEYB.C -> /C/KEYB.ASM
+Assembled /C/KEYB.ASM -> /C/KEYB.O (HOBO .O, .text=1645 .data=320 .bss=392 syms=139 rels=53)
+Linked 4 obj(s) -> /KEYB2.BIN (BIN, 3227 bytes, .text=2907 .data=320 .bss=392)
+Active keyboard layout: FR
+Available layouts in /KEYMAPS: US.MAP FR.MAP BE.MAP
+Usage: keyb <us|fr|be|/path/to/file.map>
+KEYB2 exit: 0
 System ready.
 
 hobbyOS User-Space Shell (/BIN/SHELL.BIN). Type 'help' for commands.

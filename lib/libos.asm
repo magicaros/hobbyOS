@@ -12,6 +12,11 @@ global _os_putc
 global _os_puts
 global _os_getc
 global _os_kbhit
+global _os_keyb_getc_direct
+global _os_keyb_kbhit_direct
+global _os_keyb_set_map
+global _os_keyb_get_name
+global _os_keyb_state
 global _os_cls
 global _os_set_cursor
 global _os_get_args
@@ -19,6 +24,7 @@ global _os_cpu_type
 global _os_video_type
 global _os_exec
 global _os_mem_alloc
+global _get_ds
 global _os_mem_free
 global _os_mem_avail
 global _os_file_delete
@@ -27,6 +33,8 @@ global _os_file_read
 global _os_file_write
 global _os_file_read_offset
 global _os_file_write_offset
+global _os_dir_entry
+global _os_dir_entry_at
 global _os_mkdir
 global _os_rmdir
 global _os_chdir
@@ -37,6 +45,9 @@ global _os_gfx_putpixel
 global _os_gfx_vsync
 global _os_sound_tone
 global _os_sound_stop
+global _os_sound_get_vol
+global _os_sound_set_vol
+global _os_sound_info_ex
 global _os_print_uint
 global _os_print_int
 global _os_print_ulong
@@ -99,6 +110,58 @@ _os_kbhit:
     xor ah, ah
     ret
 
+; uint16_t os_keyb_getc_direct(void)
+_os_keyb_getc_direct:
+    mov ah, 0x0E
+    mov al, 3
+    int 0x21
+    ret
+
+; int os_keyb_kbhit_direct(void)
+_os_keyb_kbhit_direct:
+    mov ah, 0x0E
+    mov al, 4
+    int 0x21
+    ret
+
+; int os_keyb_set_map(const os_keymap_t *map)
+_os_keyb_set_map:
+    push bp
+    mov bp, sp
+    push di
+    mov di, [bp + 4]
+    push ds
+    pop es
+    mov ah, 0x50
+    int 0x21
+    pop di
+    pop bp
+    ret
+
+; int os_keyb_get_name(char *name_buf)
+_os_keyb_get_name:
+    push bp
+    mov bp, sp
+    push di
+    mov di, [bp + 4]
+    push ds
+    pop es
+    mov ah, 0x51
+    int 0x21
+    pop di
+    pop bp
+    ret
+
+; int os_keyb_state(uint8_t scancode)
+_os_keyb_state:
+    push bp
+    mov bp, sp
+    mov bl, [bp + 4]
+    mov ah, 0x52
+    int 0x21
+    pop bp
+    ret
+
 ; void os_cls(void)
 _os_cls:
     mov ah, 0x05
@@ -149,6 +212,11 @@ _os_exec:
     int 0x21
     pop di
     pop bp
+    ret
+
+; uint16_t get_ds(void)
+_get_ds:
+    mov ax, ds
     ret
 
 ; unsigned int os_mem_alloc(unsigned int paras)
@@ -270,6 +338,38 @@ _os_file_write_offset:
     pop bp
     ret
 
+; int os_dir_entry(uint16_t index, os_dir_entry_t *entry)
+_os_dir_entry:
+    push bp
+    mov bp, sp
+    push di
+    xor bx, bx
+    mov cx, [bp + 4]
+    mov di, [bp + 6]
+    push ds
+    pop es
+    mov ah, 0x14
+    int 0x21
+    pop di
+    pop bp
+    ret
+
+; int os_dir_entry_at(const char *path, uint16_t index, os_dir_entry_t *entry)
+_os_dir_entry_at:
+    push bp
+    mov bp, sp
+    push di
+    mov bx, [bp + 4]
+    mov cx, [bp + 6]
+    mov di, [bp + 8]
+    push ds
+    pop es
+    mov ah, 0x14
+    int 0x21
+    pop di
+    pop bp
+    ret
+
 ; int os_mkdir(const char *path)
 _os_mkdir:
     push bp
@@ -367,6 +467,70 @@ _os_sound_tone:
 _os_sound_stop:
     mov ah, 0x72
     int 0x21
+    ret
+
+; int16_t os_sound_get_vol(uint8_t channel)
+_os_sound_get_vol:
+    push bp
+    mov bp, sp
+    mov bl, [bp + 4]
+    xor bh, bh
+    mov ah, 0x74
+    int 0x21
+    pop bp
+    ret
+
+; int16_t os_sound_set_vol(uint8_t channel, uint8_t pct)
+_os_sound_set_vol:
+    push bp
+    mov bp, sp
+    mov bl, [bp + 4]
+    xor bh, bh
+    mov cl, [bp + 6]
+    xor ch, ch
+    mov ah, 0x75
+    int 0x21
+    pop bp
+    ret
+
+; int os_sound_info_ex(uint16_t *port, uint16_t *channels, uint8_t *sb_type, uint16_t *sb_base)
+; [bp+4]=port, [bp+6]=channels, [bp+8]=sb_type, [bp+10]=sb_base
+_os_sound_info_ex:
+    push bp
+    mov bp, sp
+    push si
+    mov ah, 0x70
+    int 0x21            ; AX=dev, BX=port, CX=channels, DX=(sb_type<<8)|sb_base_lo
+    push ax             ; save return value (dev)
+    mov si, [bp + 4]
+    test si, si
+    jz .no_port
+    mov [si], bx
+.no_port:
+    mov si, [bp + 6]
+    test si, si
+    jz .no_ch
+    mov [si], cx
+.no_ch:
+    mov si, [bp + 8]
+    test si, si
+    jz .no_sbt
+    mov [si], dh
+.no_sbt:
+    mov si, [bp + 10]
+    test si, si
+    jz .no_sbb
+    xor ah, ah
+    mov al, dl
+    test al, al
+    jz .sbb_zero
+    or ax, 0x0200
+.sbb_zero:
+    mov [si], ax
+.no_sbb:
+    pop ax
+    pop si
+    pop bp
     ret
 
 ; void os_print_uint(unsigned int v)
