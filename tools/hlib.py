@@ -140,7 +140,35 @@ def list_hlib(lib_path: str):
         print(f"  {name:16s} {sz:5d} B  {' '.join(mem_syms[i])}")
 
 
-def build_split_lib(asm_host: str, src_asm: str, work_dir: str, out_lib: str):
+def transform_mm_lines(body):
+    """Transform small-model cdecl assembly member into medium-model (far call/retf, [bp+N+2])."""
+    out = []
+    in_local_helper = False
+    bp_re = re.compile(r"\[bp\s*\+\s*(\d+)\]")
+    call_re = re.compile(r"^(\s*call\s+)(_[A-Za-z0-9_]+)(.*)$")
+    ret_re = re.compile(r"^(\s*)ret(\s*(?:;.*)?)$")
+
+    for line in body:
+        stripped = line.strip()
+        if stripped.startswith(".neg_"):
+            in_local_helper = True
+        elif re.match(r"^[A-Za-z_][A-Za-z0-9_]*:", stripped):
+            in_local_helper = False
+
+        if not in_local_helper:
+            line = bp_re.sub(lambda m: f"[bp + {int(m.group(1)) + 2}]", line)
+            m_call = call_re.match(line)
+            if m_call:
+                line = f"{m_call.group(1)}far {m_call.group(2)}{m_call.group(3)}\n"
+            else:
+                m_ret = ret_re.match(line)
+                if m_ret:
+                    line = f"{m_ret.group(1)}retf{m_ret.group(2)}\n"
+        out.append(line)
+    return out
+
+
+def build_split_lib(asm_host: str, src_asm: str, work_dir: str, out_lib: str, medium_model: bool = False):
     """Split a marked .asm file on '; === MEMBER: <name> ===' into per-member .o files and pack into .lib."""
     os.makedirs(work_dir, exist_ok=True)
     with open(src_asm, "r", encoding="utf-8") as f:
@@ -169,6 +197,8 @@ def build_split_lib(asm_host: str, src_asm: str, work_dir: str, out_lib: str):
 
     obj_paths = []
     for name, body in chunks:
+        if medium_model:
+            body = transform_mm_lines(body)
         asm_path = os.path.join(work_dir, f"{name}.asm")
         obj_path = os.path.join(work_dir, f"{name}.o")
         with open(asm_path, "w", encoding="utf-8") as f:
@@ -196,6 +226,7 @@ def main():
             "  hlib.py pack <out.lib> <in1.o> [in2.o ...]\n"
             "  hlib.py list <in.lib>\n"
             "  hlib.py build-lib <asm_host> <src.asm> <work_dir> <out.lib>\n"
+            "  hlib.py build-lib-mm <asm_host> <src.asm> <work_dir> <out.lib>\n"
         )
         sys.exit(1)
 
@@ -204,11 +235,11 @@ def main():
         pack_hlib(sys.argv[2], sys.argv[3:])
     elif cmd == "list":
         list_hlib(sys.argv[2])
-    elif cmd == "build-lib":
+    elif cmd == "build-lib" or cmd == "build-lib-mm":
         if len(sys.argv) != 6:
-            sys.stderr.write("Usage: hlib.py build-lib <asm_host> <src.asm> <work_dir> <out.lib>\n")
+            sys.stderr.write(f"Usage: hlib.py {cmd} <asm_host> <src.asm> <work_dir> <out.lib>\n")
             sys.exit(1)
-        build_split_lib(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5])
+        build_split_lib(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], medium_model=(cmd == "build-lib-mm"))
     else:
         sys.stderr.write(f"Unknown command: {cmd}\n")
         sys.exit(1)

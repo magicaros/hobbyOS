@@ -76,11 +76,20 @@ build/asm_host: user/asm.h user/asm.c user/asm_expr.c user/asm_enc.c tools/asm_h
 build/lib_crt0.o: lib/crt0.asm build/asm_host
 	./build/asm_host -f obj $< -o $@
 
+build/lib_crt0_mm.o: lib/crt0_mm.asm build/asm_host
+	./build/asm_host -f obj $< -o $@
+
 build/libos.lib: lib/libos.asm build/asm_host tools/hlib.py
 	python3 tools/hlib.py build-lib ./build/asm_host $< build/libos_objs $@
 
+build/libos_mm.lib: lib/libos.asm build/asm_host tools/hlib.py
+	python3 tools/hlib.py build-lib-mm ./build/asm_host $< build/libos_mm_objs $@
+
 build/rt86.lib: lib/rt86.asm build/asm_host tools/hlib.py
 	python3 tools/hlib.py build-lib ./build/asm_host $< build/rt86_objs $@
+
+build/rt86_mm.lib: lib/rt86.asm build/asm_host tools/hlib.py
+	python3 tools/hlib.py build-lib-mm ./build/asm_host $< build/rt86_mm_objs $@
 
 build/%.exe: build/crt0_mz.obj build/%.uobj_mm
 	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/$*.uobj_mm }
@@ -148,7 +157,7 @@ build/sample.vga: tools/gen_vga.py
 	mkdir -p build
 	python3 tools/gen_vga.py $@
 
-$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm build/lib_crt0.o build/libos.lib build/rt86.lib lib/hobbyos.h user/asm.h $(wildcard c/*.c) user/volume.c user/keyb.c user/ar.c user/ld.c
+$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm build/lib_crt0.o build/lib_crt0_mm.o build/libos.lib build/libos_mm.lib build/rt86.lib build/rt86_mm.lib lib/hobbyos.h user/asm.h $(wildcard c/*.c) user/volume.c user/keyb.c user/ar.c user/ld.c user/asm.c user/asm_expr.c user/asm_enc.c user/cc.h user/cc.c user/cc_lex.c user/cc_parse.c user/cc_x86.c user/tchain_build.sh
 	dd if=/dev/zero of=$@ bs=512 count=20808 status=none
 	/usr/sbin/mkfs.fat -a -F 16 -s 4 -R 1 -f 2 -r 512 -g 4/17 -M 0xF8 -D 0x80 -n "HOBBYOS" $@ >/dev/null
 	python3 tools/fat16.py $@ build/boot.bin \
@@ -184,25 +193,38 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		lib/hobbyos.h:/INC/HOBBYOS.H \
 		user/asm.h:/INC/ASM.H \
 		build/lib_crt0.o:/LIB/CRT0.O \
+		build/lib_crt0_mm.o:/LIB/CRT0_MM.O \
 		build/libos.lib:/LIB/LIBOS.LIB \
+		build/libos_mm.lib:/LIB/LIBOS_MM.LIB \
 		build/rt86.lib:/LIB/RT86.LIB \
-		c/hello.c:/C/HELLO.C \
-		c/ctest.c:/C/CTEST.C \
-		c/p2lib.c:/C/P2LIB.C \
-		c/p2main.c:/C/P2MAIN.C \
-		c/p2btest.c:/C/P2BTEST.C \
-		c/fartest.c:/C/FARTEST.C \
-		user/keyb.c:/C/KEYB.C \
-		user/volume.c:/C/VOLUME.C \
-		user/ar.c:/C/AR.C \
-		user/ld.c:/C/LD.C \
-		asm/defs.inc:/ASM/DEFS.INC \
-		asm/hello.asm:/ASM/HELLO.ASM \
-		asm/objtest.asm:/ASM/OBJTEST.ASM \
-		asm/linklib.asm:/ASM/LINKLIB.ASM \
-		asm/linkmain.asm:/ASM/LINKMAIN.ASM \
-		asm/exetest.asm:/ASM/EXETEST.ASM \
-		user/forth.asm:/ASM/FORTH.ASM \
+		build/rt86_mm.lib:/LIB/RT86_MM.LIB \
+		c/hello.c:/SRC/C/HELLO.C \
+		c/ctest.c:/SRC/C/CTEST.C \
+		c/p2lib.c:/SRC/C/P2LIB.C \
+		c/p2main.c:/SRC/C/P2MAIN.C \
+		c/p2btest.c:/SRC/C/P2BTEST.C \
+		c/fartest.c:/SRC/C/FARTEST.C \
+		user/keyb.c:/SRC/C/KEYB.C \
+		user/volume.c:/SRC/C/VOLUME.C \
+		asm/defs.inc:/SRC/ASM/DEFS.INC \
+		asm/hello.asm:/SRC/ASM/HELLO.ASM \
+		asm/objtest.asm:/SRC/ASM/OBJTEST.ASM \
+		asm/linklib.asm:/SRC/ASM/LINKLIB.ASM \
+		asm/linkmain.asm:/SRC/ASM/LINKMAIN.ASM \
+		asm/exetest.asm:/SRC/ASM/EXETEST.ASM \
+		user/forth.asm:/SRC/ASM/FORTH.ASM \
+		user/ar.c:/SRC/TCHAIN/AR.C \
+		user/ld.c:/SRC/TCHAIN/LD.C \
+		user/asm.h:/SRC/TCHAIN/ASM.H \
+		user/asm.c:/SRC/TCHAIN/ASM.C \
+		user/asm_expr.c:/SRC/TCHAIN/ASM_EXPR.C \
+		user/asm_enc.c:/SRC/TCHAIN/ASM_ENC.C \
+		user/cc.h:/SRC/TCHAIN/CC.H \
+		user/cc.c:/SRC/TCHAIN/CC.C \
+		user/cc_lex.c:/SRC/TCHAIN/CC_LEX.C \
+		user/cc_parse.c:/SRC/TCHAIN/CC_PARSE.C \
+		user/cc_x86.c:/SRC/TCHAIN/CC_X86.C \
+		user/tchain_build.sh:/SRC/TCHAIN/BUILD.SH \
 		build/tetris.bin:/BIN/TETRIS.BIN \
 		build/pacman.bin:/BIN/PACMAN.BIN \
 		basic/math.bas:/BASIC/MATH.BAS \

@@ -108,8 +108,9 @@ typedef struct {
 #define ASM_FMT_BIN       0
 #define ASM_FMT_OBJ       1
 
-#define ASM_MAX_SYMS          1280
-#define ASM_MAX_RELS          1536
+#define ASM_MAX_SYMS          3072
+#define ASM_SYM_POOL          32768u
+#define ASM_MAX_RELS          4096
 #define ASM_MAX_MACROS        192
 #define ASM_MAX_MLMACROS      64
 #define ASM_MLMACRO_POOL      8192u
@@ -118,18 +119,18 @@ typedef struct {
 #define ASM_MLMACRO_ARG_LEN   64
 #define ASM_MAX_COND_DEPTH    16
 #define ASM_MAX_INCLUDES      6
-#define ASM_SYM_NAME_LEN      40
+#define ASM_SYM_NAME_LEN      48
 #define ASM_MACRO_NAME        24
 #define ASM_MACRO_VAL         64
 #define ASM_LINE_MAX          256
 #define ASM_PATH_MAX          64
 
-#define ASM_TEXT_MAX      32768u  /* 32 KB max .text / .bin output */
+#define ASM_TEXT_MAX      49152u  /* 48 KB max .text / .bin output */
 #define ASM_DATA_MAX      16384u  /* 16 KB max .data output */
 
 /* Internal symbol table entry (stored in far MCB segment) */
 typedef struct {
-    char     name[ASM_SYM_NAME_LEN];
+    uint16_t name_off;      /* offset into g_asm.sym_names pool */
     uint16_t value;
     uint8_t  section;       /* HOBO_SEC_* */
     uint8_t  flags;         /* HOBO_SYM_* */
@@ -224,6 +225,7 @@ typedef struct {
     uint16_t seg_text;
     uint16_t seg_data;
     uint16_t seg_syms;
+    uint16_t seg_sympool;
     uint16_t seg_rels;
     uint16_t seg_macros;
     uint16_t seg_mlmacros;
@@ -232,12 +234,14 @@ typedef struct {
     uint8_t __far       *buf_text;
     uint8_t __far       *buf_data;
     asm_sym_t __far     *syms;
+    char __far          *sym_names;
     hobo_rel_t __far    *rels;
     asm_macro_t __far   *macros;
     asm_mlmacro_t __far *mlmacros;
     char __far          *mlmacro_pool;
 
     uint16_t sym_count;
+    uint16_t sym_pool_used;
     uint16_t rel_count;
     uint16_t macro_count;
     uint16_t mlmacro_count;

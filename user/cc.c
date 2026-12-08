@@ -120,9 +120,8 @@ static void asm_raw_puts(const char *s) {
 static int is_jmp_to_label(const char *jmp_line, const char *lbl_line) {
     int i = 0;
     if (jmp_line[0] != ' ' || jmp_line[1] != ' ' || jmp_line[2] != ' ' || jmp_line[3] != ' ' ||
-        jmp_line[4] != 'j' || jmp_line[5] != 'm' || jmp_line[6] != 'p' || jmp_line[7] != ' ' ||
-        jmp_line[8] != '.') return 0;
-    if (lbl_line[0] != '.') return 0;
+        jmp_line[4] != 'j' || jmp_line[5] != 'm' || jmp_line[6] != 'p' || jmp_line[7] != ' ') return 0;
+    if (jmp_line[8] != '.' && !(jmp_line[8] == '_' && jmp_line[9] == '_')) return 0;
     while (jmp_line[8 + i] && jmp_line[8 + i] != '\n') {
         if (lbl_line[i] != jmp_line[8 + i]) return 0;
         i++;
@@ -363,6 +362,7 @@ int app_main(void) {
     int verbose  = 0;
 
     out_path[0] = '\0';
+    g_cc.medium_model = 0;
     cc_strcpy(g_cc.inc_dir, "/INC", CC_PATH_MAX);
     cc_strcpy(args, os_get_args(), 256);
 
@@ -391,6 +391,9 @@ int app_main(void) {
             stop_asm = 1;
         } else if (cc_strcmp(argv[i], "-c") == 0) {
             stop_obj = 1;
+        } else if (cc_stricmp(argv[i], "-mm") == 0) {
+            g_cc.medium_model = 1;
+            fmt_exe = 1;
         } else if (cc_stricmp(argv[i], "-v") == 0) {
             verbose = 1;
         } else if (cc_stricmp(argv[i], "-f") == 0 && i + 1 < argc) {
@@ -483,12 +486,14 @@ int app_main(void) {
         cmd[0] = '\0';
         if (verbose) cc_strcat(cmd, "-v ", 256);
         cc_strcat(cmd, fmt_exe ? "-f exe " : "-f bin ", 256);
-        cc_strcat(cmd, "/LIB/CRT0.O ", 256);
+        if (g_cc.medium_model) cc_strcat(cmd, "-s 8192 /LIB/CRT0_MM.O ", 256);
+        else                   cc_strcat(cmd, "/LIB/CRT0.O ", 256);
         for (i = 0; i < in_count; i++) {
             cc_strcat(cmd, obj_paths[i], 256);
             cc_strcat(cmd, " ", 256);
         }
-        cc_strcat(cmd, "/LIB/LIBOS.LIB /LIB/RT86.LIB -o ", 256);
+        if (g_cc.medium_model) cc_strcat(cmd, "/LIB/LIBOS_MM.LIB /LIB/RT86_MM.LIB -o ", 256);
+        else                   cc_strcat(cmd, "/LIB/LIBOS.LIB /LIB/RT86.LIB -o ", 256);
         cc_strcat(cmd, out_path, 256);
         rc = os_exec("/BIN/LD.EXE", cmd);
         for (i = 0; i < in_count; i++) {

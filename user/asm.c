@@ -1265,8 +1265,9 @@ static int write_obj_output(const char *out_path) {
         if ((g_asm.syms[i].flags & HOBO_SYM_GLOBAL) || g_asm.syms[i].obj_idx != 0xFFFFu) {
             g_asm.syms[i].obj_idx = exp_syms++;
             {
+                const char __far *sn = g_asm.sym_names + g_asm.syms[i].name_off;
                 uint16_t sl = 0;
-                while (g_asm.syms[i].name[sl]) sl++;
+                while (sn[sl]) sl++;
                 str_size = (uint16_t)(str_size + sl + 1u);
             }
         }
@@ -1314,7 +1315,10 @@ static int write_obj_output(const char *out_path) {
             hs.flags    = g_asm.syms[i].flags;
             hs.reserved = 0;
             if (!obj_buf_write(out_path, (const uint8_t *)&hs, (uint16_t)sizeof(hs), &off, &started)) return 0;
-            while (g_asm.syms[i].name[sl]) sl++;
+            {
+                const char __far *sn = g_asm.sym_names + g_asm.syms[i].name_off;
+                while (sn[sl]) sl++;
+            }
             cur_str = (uint16_t)(cur_str + sl + 1u);
         }
     }
@@ -1331,9 +1335,12 @@ static int write_obj_output(const char *out_path) {
         char sbuf[ASM_SYM_NAME_LEN];
         uint16_t sl = 0;
         if (g_asm.syms[i].obj_idx == 0xFFFFu) continue;
-        while (g_asm.syms[i].name[sl] && sl < ASM_SYM_NAME_LEN - 1) {
-            sbuf[sl] = g_asm.syms[i].name[sl];
-            sl++;
+        {
+            const char __far *sn = g_asm.sym_names + g_asm.syms[i].name_off;
+            while (sn[sl] && sl < ASM_SYM_NAME_LEN - 1) {
+                sbuf[sl] = sn[sl];
+                sl++;
+            }
         }
         sbuf[sl++] = '\0';
         if (!obj_buf_write(out_path, (const uint8_t *)sbuf, sl, &off, &started)) return 0;
@@ -1374,22 +1381,23 @@ static void make_default_out(const char *in_path, uint8_t fmt, char *out, int ma
 }
 
 static int alloc_buffers(void) {
-    /* Paragraphs: 32KB=2048, 16KB=1024 */
-    uint16_t p_syms     = (uint16_t)((ASM_MAX_SYMS * sizeof(asm_sym_t) + 15u) >> 4);
-    uint16_t p_rels     = (uint16_t)((ASM_MAX_RELS * sizeof(hobo_rel_t) + 15u) >> 4);
-    uint16_t p_macros   = (uint16_t)((ASM_MAX_MACROS * sizeof(asm_macro_t) + 15u) >> 4);
-    uint16_t p_mlmacros = (uint16_t)((ASM_MAX_MLMACROS * sizeof(asm_mlmacro_t) + 15u) >> 4);
+    uint16_t p_syms     = (uint16_t)((ASM_MAX_SYMS * (uint16_t)sizeof(asm_sym_t) + 15u) >> 4);
+    uint16_t p_sympool  = (uint16_t)(ASM_SYM_POOL >> 4);
+    uint16_t p_rels     = (uint16_t)((ASM_MAX_RELS * (uint16_t)sizeof(hobo_rel_t) + 15u) >> 4);
+    uint16_t p_macros   = (uint16_t)((ASM_MAX_MACROS * (uint16_t)sizeof(asm_macro_t) + 15u) >> 4);
+    uint16_t p_mlmacros = (uint16_t)((ASM_MAX_MLMACROS * (uint16_t)sizeof(asm_mlmacro_t) + 15u) >> 4);
     uint16_t p_mlpool   = (uint16_t)((ASM_MLMACRO_POOL + 15u) >> 4);
 
-    g_asm.seg_text     = os_mem_alloc(2048); /* 32 KB */
-    g_asm.seg_data     = os_mem_alloc(1024); /* 16 KB */
+    g_asm.seg_text     = os_mem_alloc((uint16_t)(ASM_TEXT_MAX >> 4));
+    g_asm.seg_data     = os_mem_alloc((uint16_t)(ASM_DATA_MAX >> 4));
     g_asm.seg_syms     = os_mem_alloc(p_syms);
+    g_asm.seg_sympool  = os_mem_alloc(p_sympool);
     g_asm.seg_rels     = os_mem_alloc(p_rels);
     g_asm.seg_macros   = os_mem_alloc(p_macros);
     g_asm.seg_mlmacros = os_mem_alloc(p_mlmacros);
     g_asm.seg_mlpool   = os_mem_alloc(p_mlpool);
 
-    if (!g_asm.seg_text || !g_asm.seg_data || !g_asm.seg_syms ||
+    if (!g_asm.seg_text || !g_asm.seg_data || !g_asm.seg_syms || !g_asm.seg_sympool ||
         !g_asm.seg_rels || !g_asm.seg_macros || !g_asm.seg_mlmacros ||
         !g_asm.seg_mlpool) {
         os_puts("ASM: Out of conventional memory\n");
@@ -1399,6 +1407,7 @@ static int alloc_buffers(void) {
     g_asm.buf_text     = (uint8_t __far *)MK_FP(g_asm.seg_text, 0);
     g_asm.buf_data     = (uint8_t __far *)MK_FP(g_asm.seg_data, 0);
     g_asm.syms         = (asm_sym_t __far *)MK_FP(g_asm.seg_syms, 0);
+    g_asm.sym_names    = (char __far *)MK_FP(g_asm.seg_sympool, 0);
     g_asm.rels         = (hobo_rel_t __far *)MK_FP(g_asm.seg_rels, 0);
     g_asm.macros       = (asm_macro_t __far *)MK_FP(g_asm.seg_macros, 0);
     g_asm.mlmacros     = (asm_mlmacro_t __far *)MK_FP(g_asm.seg_mlmacros, 0);
@@ -1410,6 +1419,7 @@ static void free_buffers(void) {
     if (g_asm.seg_text)     os_mem_free(g_asm.seg_text);
     if (g_asm.seg_data)     os_mem_free(g_asm.seg_data);
     if (g_asm.seg_syms)     os_mem_free(g_asm.seg_syms);
+    if (g_asm.seg_sympool)  os_mem_free(g_asm.seg_sympool);
     if (g_asm.seg_rels)     os_mem_free(g_asm.seg_rels);
     if (g_asm.seg_macros)   os_mem_free(g_asm.seg_macros);
     if (g_asm.seg_mlmacros) os_mem_free(g_asm.seg_mlmacros);
@@ -1435,6 +1445,7 @@ int app_main(void) {
     g_asm.errors = 0;
     g_asm.warnings = 0;
     g_asm.sym_count = 0;
+    g_asm.sym_pool_used = 0;
     asm_symtab_init();
 
     asm_strcpy(args, os_get_args(), 256);
@@ -1512,7 +1523,7 @@ int app_main(void) {
         g_asm.sizing_pass = 1;
         pass1_ok = run_pass(in_path, 1);
 
-        while (pass1_ok && g_asm.saw_fwd_branch && g_asm.sizing_pass < 5) {
+        while (pass1_ok && g_asm.saw_fwd_branch && g_asm.sizing_pass < 12) {
             g_asm.sizing_pass++;
             g_asm.label_shifted = 0;
             pass1_ok = run_pass(in_path, 1);

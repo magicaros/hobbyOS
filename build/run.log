@@ -1,5 +1,5 @@
 #
-# 86Box v7.0 logfile, created 2026/12/08 19:24:28
+# 86Box v7.0 logfile, created 2026/12/08 20:20:32
 #
 # Emulator path: /usr/local/bin/
 # Global configuration file: /home/magicben/.local/share/86Box/86box_global.cfg
@@ -41,50 +41,21 @@ Allocated 0.62 megabytes of large pages for RAM
 [SOUND] Yamaha YMF262 (OPL3) at 0x388 (18 channels stereo) ready
 [SOUND] Sound Blaster 16 (CT1745 Mixer) detected at port 0220
 [EXEC] Running /BIN/HELLO.BIN...
-[USER APP] HELLO.BIN running in user segment via INT 0x21!
-[USER APP] Args: boot-self-test
-[USER APP] CPU detected via INT 0x21: Intel 8088
-[USER APP] Video detected via INT 0x21: IBM CGA (Color 80x25, 0xB800)
-[USER APP] MCB alloc/resize/realloc/free verified OK (HELLO.BIN shrunk to 526 paras)
-[USER APP] EMS alloc/map/free verified OK
-[USER APP] Keymaps (US/FR/BE) & IRQ1 state verified OK
-[USER APP] Break mode syscall (normal/raw) verified OK
-[USER APP] INT 0x33 Mouse driver active (no mouse hardware)
-[USER APP] Sound subsystem verified OK: Yamaha YMF262 (OPL3) + Sound Blaster 16 (CT1745 Mixer)
-[USER APP] Wrote & appended /DOCS/NOTES.TXT OK
-[USER APP] Read back /DOCS/NOTES.TXT: "Line 1 from user-space app
-Line 2 appended via SYS_FILE_APPEND
-"
-[USER APP] AmigaDOS device paths (SYS: & HD0A:) verified OK
-[USER APP] RAM disk multi-cluster subdirectory (25 files in RAM:/TESTDIR) verified OK
-[USER APP] FAT16 Root Directory:
-  - KERNEL.BIN (49295 bytes)
-  - BIN/ <DIR>
-  - INC/ <DIR>
-  - LIB/ <DIR>
-  - C/ <DIR>
-  - ASM/ <DIR>
-  - BASIC/ <DIR>
-  - GAMES/ <DIR>
-  - PICS/ <DIR>
-  - MODELS/ <DIR>
-  - MUSIC/ <DIR>
-  - BOOT.SH (323 bytes)
-  - KEYMAPS/ <DIR>
-  - LD2.EXE (21710 bytes)
-  - DOCS/ <DIR>
-[EXEC] /BIN/HELLO.BIN exited with code 0
-=== LD2.EXE ON-TARGET TEST ===
-CC: Compiled /C/HELLO.C -> /C/HELLO.ASM
-Assembled /C/HELLO.ASM -> /HELLO.O (HOBO .O, .text=48 .data=68 .bss=0 syms=62 rels=8)
-Linked 5 obj(s) -> /H_BIN.BIN (BIN, 231 bytes, .text=163 .data=68 .bss=0)
-Hello from native hobbyOS C (CC.EXE)!
-Free conventional RAM: 486 KB
-Linked 5 obj(s) -> /H_EXE.EXE (MZ EXE, .text=163 .data=68 .bss=0 entry=0000:0000 mzrels=0)
-Hello from native hobbyOS C (CC.EXE)!
-Free conventional RAM: 486 KB
-=== LD2 TEST DONE ===
+[EXEC] /BIN/HELLO.BIN exited with code 4294967295
+echo === TEST ASM2 ON FARTEST ===
+=== TEST ASM2 ON FARTEST ===
+/ASM2.EXE -v -O -f obj /S2F.ASM -o /S2F.O
+Assembled /S2F.ASM -> /S2F.O (HOBO .O, .text=1678 .data=272 .bss=0 syms=116 rels=76)
+echo === TEST LD2 ON FARTEST ===
+=== TEST LD2 ON FARTEST ===
+/LD2.EXE -v -f exe -s 8192 /LIB/CRT0_MM.O /S2F.O /LIB/LIBOS_MM.LIB /LIB/RT86_MM.LIB -o /S2F.EXE
+Linked 9 obj(s) -> /S2F.EXE (MZ EXE, .text=1854 .data=272 .bss=0 entry=0000:0000 mzrels=29)
+echo === RUN S2F.EXE ===
+=== RUN S2F.EXE ===
+/S2F.EXE
+FARTEST: ALL 5 __FAR TESTS PASSED!
+echo === DONE ===
+=== DONE ===
 
 hobbyOS User-Space Shell (/BIN/SHELL.BIN). Type 'help' for commands.
-SYS:/> 
 SYS:/> 

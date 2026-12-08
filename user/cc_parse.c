@@ -121,6 +121,10 @@ static int cc_type_is_32(cc_type_t t) {
     return (cc_type_is_long(t) || cc_type_is_far_ptr(t));
 }
 
+static int cc_type_is_struct_val(cc_type_t t) {
+    return (t.base == TY_STRUCT && t.ptr_depth == 0 && t.array_len == 0 && !t.is_func_ptr);
+}
+
 int cc_type_is_ptr_or_arr(cc_type_t t) {
     return (t.ptr_depth > 0 || t.array_len > 0);
 }
@@ -169,6 +173,7 @@ static void insert_ir_at(uint16_t pos, uint8_t op, int16_t arg, uint8_t arg2) {
 }
 
 static void emit_pop(cc_type_t t) {
+    if (t.base == TY_STRUCT && t.ptr_depth == 0 && t.array_len == 0 && !t.is_func_ptr) return;
     emit_ir(cc_type_is_32(t) ? IR_POP32 : IR_POP, 0, 0);
 }
 
@@ -230,6 +235,17 @@ static void reverse_ir_range(uint16_t lo, uint16_t hi) {
 static int add_string_literal(const char *s, uint16_t len) {
     uint16_t i;
     int id;
+    /* Deduplicate identical string literals to save .data and string slots */
+    for (i = 0; i < g_cc.str_count; i++) {
+        if (g_cc.strings[i].len == len) {
+            uint16_t k, off = g_cc.strings[i].off;
+            int eq = 1;
+            for (k = 0; k < len; k++) {
+                if (g_cc.strpool[off + k] != s[k]) { eq = 0; break; }
+            }
+            if (eq) return (int)i;
+        }
+    }
     if (g_cc.str_count >= CC_MAX_STRINGS) {
         cc_error("String literal table full");
         return 0;
@@ -648,6 +664,7 @@ static cc_val_t parse_unary(void);
 
 static void val_to_rval(cc_val_t *v) {
     if (!v->is_lval) return;
+    if (cc_type_is_struct_val(v->type)) return;
     if (v->type.array_len > 0) {
         /* Array decays to pointer to first element (address already on stack) */
         v->type.array_len = 0;
@@ -764,25 +781,32 @@ static cc_val_t parse_primary(void) {
                     if (nargs >= 12) { cc_error("Too many function arguments (max 12)"); break; }
                     arg_start[nargs] = g_cc.ir_count;
                     av = parse_assign();
-                    val_to_rval(&av);
-                    if (gidx >= 0 && nargs < 16 &&
-                        (g_cc.gsyms[gidx].far_param_mask & (uint16_t)(1u << nargs)) &&
-                        !cc_type_is_32(av.type)) {
-                        if (cc_type_is_ptr_or_arr(av.type)) {
-                            emit_ir(IR_NEAR_TO_FAR, 0, 0);
-                        } else {
-                            emit_ir(IR_ZEXT16_32, 0, 0);
+                    if (cc_type_is_struct_val(av.type)) {
+                        uint16_t ssz = cc_type_size(av.type);
+                        emit_ir(IR_PUSH_STRUCT, (int16_t)ssz, av.is_far_lval);
+                        arg_end[nargs] = g_cc.ir_count;
+                        arg_words = (uint8_t)(arg_words + (uint8_t)((ssz + 1u) >> 1));
+                    } else {
+                        val_to_rval(&av);
+                        if (gidx >= 0 && nargs < 16 &&
+                            (g_cc.gsyms[gidx].far_param_mask & (uint16_t)(1u << nargs)) &&
+                            !cc_type_is_32(av.type)) {
+                            if (cc_type_is_ptr_or_arr(av.type)) {
+                                emit_ir(IR_NEAR_TO_FAR, 0, 0);
+                            } else {
+                                emit_ir(IR_ZEXT16_32, 0, 0);
+                            }
+                            av.type.is_far = 1;
+                            if (av.type.ptr_depth == 0) av.type.ptr_depth = 1;
+                        } else if (gidx >= 0 && nargs < 16 &&
+                                   (g_cc.gsyms[gidx].long_param_mask & (uint16_t)(1u << nargs)) &&
+                                   !cc_type_is_32(av.type)) {
+                            emit_ir(cc_type_is_unsigned(av.type) ? IR_ZEXT16_32 : IR_SEXT16_32, 0, 0);
+                            av.type = make_type(cc_type_is_unsigned(av.type) ? TY_ULONG : TY_LONG, 0, -1, 0);
                         }
-                        av.type.is_far = 1;
-                        if (av.type.ptr_depth == 0) av.type.ptr_depth = 1;
-                    } else if (gidx >= 0 && nargs < 16 &&
-                               (g_cc.gsyms[gidx].long_param_mask & (uint16_t)(1u << nargs)) &&
-                               !cc_type_is_32(av.type)) {
-                        emit_ir(cc_type_is_unsigned(av.type) ? IR_ZEXT16_32 : IR_SEXT16_32, 0, 0);
-                        av.type = make_type(cc_type_is_unsigned(av.type) ? TY_ULONG : TY_LONG, 0, -1, 0);
+                        arg_end[nargs] = g_cc.ir_count;
+                        arg_words = (uint8_t)(arg_words + (cc_type_is_32(av.type) ? 2u : 1u));
                     }
-                    arg_end[nargs] = g_cc.ir_count;
-                    arg_words = (uint8_t)(arg_words + (cc_type_is_32(av.type) ? 2u : 1u));
                     nargs++;
                     if (g_cc.tok == TK_COMMA) cc_lex_next();
                     else break;
@@ -802,9 +826,22 @@ static cc_val_t parse_primary(void) {
                 }
 
                 v.type = (gidx >= 0) ? g_cc.gsyms[gidx].type : make_type(TY_INT, 0, -1, 0);
-                emit_ir(cc_type_is_32(v.type) ? IR_CALL32 : IR_CALL, (int16_t)gidx, arg_words);
-                v.is_lval = 0;
-                v.is_far_lval = 0;
+                if (cc_type_is_struct_val(v.type)) {
+                    uint16_t rsz = (uint16_t)((cc_type_size(v.type) + 1u) & 0xFFFEu);
+                    int16_t tmp_off;
+                    if (rsz < 2) rsz = 2;
+                    g_cc.local_bytes = (uint16_t)(g_cc.local_bytes + rsz);
+                    tmp_off = (int16_t)(-(int16_t)g_cc.local_bytes);
+                    emit_ir(IR_ADDR_LOCAL, tmp_off, 0);
+                    arg_words = (uint8_t)(arg_words + 1u);
+                    emit_ir(IR_CALL, (int16_t)gidx, arg_words);
+                    v.is_lval = 1;
+                    v.is_far_lval = 0;
+                } else {
+                    emit_ir(cc_type_is_32(v.type) ? IR_CALL32 : IR_CALL, (int16_t)gidx, arg_words);
+                    v.is_lval = 0;
+                    v.is_far_lval = 0;
+                }
                 return v;
             }
         }
@@ -916,8 +953,9 @@ static cc_val_t parse_postfix(void) {
         if (g_cc.tok == TK_LBRACK) {
             cc_val_t idx;
             uint16_t esz;
-            if (v.type.array_len > 0 && v.type.array_len2 > 0) {
-                /* 2D array first index: row stride = array_len2 * base_elem_size */
+            if (v.type.array_len > 0) {
+                /* 1D or 2D array subscript: base address is already on stack;
+                 * preserve element's is_far qualifier (e.g. array of __far pointers). */
                 esz = cc_elem_size(v.type);
                 cc_lex_next();
                 idx = parse_expr();
@@ -929,8 +967,12 @@ static cc_val_t parse_postfix(void) {
                     emit_ir(IR_MUL, 0, 0);
                 }
                 emit_ir(v.is_far_lval ? IR_FADD_OFF : IR_ADD, 0, 0);
-                v.type.array_len  = v.type.array_len2;
-                v.type.array_len2 = 0;
+                if (v.type.array_len2 > 0) {
+                    v.type.array_len  = v.type.array_len2;
+                    v.type.array_len2 = 0;
+                } else {
+                    v.type.array_len = 0;
+                }
                 v.is_lval = 1;
                 continue;
             }
@@ -1211,7 +1253,7 @@ static cc_val_t parse_unary(void) {
                 return v;
             }
         }
-        /* Allow postfix ops like (p)->x or (a+1)[0] */
+        /* Allow postfix ops like (p)->x, (a+1)[0], or (*pp)++ */
         if (g_cc.tok == TK_LBRACK || g_cc.tok == TK_DOT || g_cc.tok == TK_ARROW) {
             /* Handle common postfix directly */
             while (g_cc.tok == TK_ARROW || g_cc.tok == TK_LBRACK) {
@@ -1225,14 +1267,24 @@ static cc_val_t parse_unary(void) {
                     val_to_rval(&idx);
                     expect(TK_RBRACK, "']'");
                     if (esz > 1) { emit_ir(IR_CONST, (int16_t)esz, 0); emit_ir(IR_MUL, 0, 0); }
-                    emit_ir(IR_ADD, 0, 0);
-                    if (v.type.ptr_depth > 0) v.type.ptr_depth--;
+                    if (cc_type_is_far_ptr(v.type)) {
+                        emit_ir(IR_FADD_OFF, 0, 0);
+                        v.type.ptr_depth--;
+                        v.type.is_far = 0;
+                        v.is_far_lval = 1;
+                    } else {
+                        emit_ir(IR_ADD, 0, 0);
+                        if (v.type.ptr_depth > 0) v.type.ptr_depth--;
+                        v.is_far_lval = 0;
+                    }
                     v.is_lval = 1;
                 } else {
                     char fname[CC_NAME_LEN];
                     int16_t sid;
                     uint16_t i, fstart, fcnt;
+                    uint8_t base_far;
                     val_to_rval(&v);
+                    base_far = v.type.is_far;
                     sid = v.type.struct_id;
                     cc_lex_next();
                     cc_strcpy(fname, g_cc.tok_str, CC_NAME_LEN);
@@ -1244,16 +1296,63 @@ static cc_val_t parse_unary(void) {
                             if (far_strcmp_near(g_cc.fields[fstart + i].name, fname) == 0) {
                                 if (g_cc.fields[fstart + i].offset > 0) {
                                     emit_ir(IR_CONST, (int16_t)g_cc.fields[fstart + i].offset, 0);
-                                    emit_ir(IR_ADD, 0, 0);
+                                    emit_ir(base_far ? IR_FADD_OFF : IR_ADD, 0, 0);
                                 }
-                                v.type    = g_cc.fields[fstart + i].type;
-                                v.is_lval = 1;
+                                v.type        = g_cc.fields[fstart + i].type;
+                                v.is_lval     = 1;
+                                v.is_far_lval = base_far;
                                 break;
                             }
                         }
                     }
                 }
             }
+        }
+        if (g_cc.tok == TK_INC || g_cc.tok == TK_DEC) {
+            int is_inc = (g_cc.tok == TK_INC);
+            if (!v.is_lval) cc_error("Postfix ++/-- requires lvalue");
+            cc_lex_next();
+            if (cc_type_is_far_ptr(v.type)) {
+                uint16_t step = cc_elem_size(v.type);
+                emit_ir(v.is_far_lval ? IR_DUP32 : IR_DUP, 0, 0);
+                emit_load_lval(v.type, v.is_far_lval);
+                emit_ir(IR_CONST, (int16_t)step, 0);
+                emit_ir(is_inc ? IR_FADD_OFF : IR_FSUB_OFF, 0, 0);
+                emit_store_lval(v.type, v.is_far_lval);
+                emit_ir(IR_CONST, (int16_t)step, 0);
+                emit_ir(is_inc ? IR_FSUB_OFF : IR_FADD_OFF, 0, 0);
+            } else if (cc_type_is_long(v.type)) {
+                emit_ir(v.is_far_lval ? IR_DUP32 : IR_DUP, 0, 0);
+                emit_load_lval(v.type, v.is_far_lval);
+                emit_const32(1, 0);
+                emit_ir(is_inc ? IR_ADD32 : IR_SUB32, 0, 0);
+                emit_store_lval(v.type, v.is_far_lval);
+                emit_const32(1, 0);
+                emit_ir(is_inc ? IR_SUB32 : IR_ADD32, 0, 0);
+            } else if (v.is_far_lval) {
+                uint16_t step = (v.type.ptr_depth > 0) ? cc_elem_size(v.type) : 1u;
+                emit_ir(IR_DUP32, 0, 0);
+                emit_load_lval(v.type, 1);
+                emit_ir(IR_CONST, (int16_t)step, 0);
+                emit_ir(is_inc ? IR_ADD : IR_SUB, 0, 0);
+                emit_store_lval(v.type, 1);
+                emit_ir(IR_CONST, (int16_t)step, 0);
+                emit_ir(is_inc ? IR_SUB : IR_ADD, 0, 0);
+            } else {
+                uint8_t op = is_inc ? IR_ADD : IR_SUB;
+                uint16_t step = (v.type.ptr_depth > 0) ? cc_elem_size(v.type) : 1u;
+                emit_ir(IR_DUP, 0, 0);
+                emit_load(v.type);
+                emit_ir(IR_SWAP, 0, 0);
+                emit_ir(IR_DUP, 0, 0);
+                emit_load(v.type);
+                emit_ir(IR_CONST, (int16_t)step, 0);
+                emit_ir(op, 0, 0);
+                emit_store(v.type);
+                emit_ir(IR_POP, 0, 0);
+            }
+            v.is_lval     = 0;
+            v.is_far_lval = 0;
         }
         return v;
     }
@@ -1553,6 +1652,13 @@ static cc_val_t parse_assign(void) {
         if (!l.is_lval) cc_error("Assignment target must be an lvalue");
         cc_lex_next();
         r = parse_assign();
+        if (l.type.base == TY_STRUCT && l.type.ptr_depth == 0 && l.type.array_len == 0) {
+            uint8_t flags = (uint8_t)((l.is_far_lval ? 2u : 0u) | (r.is_far_lval ? 1u : 0u));
+            emit_ir(IR_COPY, (int16_t)cc_type_size(l.type), flags);
+            l.is_lval     = 0;
+            l.is_far_lval = 0;
+            return l;
+        }
         val_to_rval(&r);
         coerce_val(&r, l.type);
         emit_store_lval(l.type, l.is_far_lval);
@@ -1831,13 +1937,25 @@ static void parse_local_decl(void) {
                         cc_type_t ft = g_cc.fields[fstart + k].type;
                         uint16_t foff = g_cc.fields[fstart + k].offset;
                         emit_ir(IR_ADDR_LOCAL, (int16_t)(off + (int16_t)foff), 0);
-                        if (cc_type_is_long(ft)) emit_const32(0, 0);
-                        else                     emit_ir(IR_CONST, 0, 0);
+                        if (cc_type_is_32(ft)) emit_const32(0, 0);
+                        else                   emit_ir(IR_CONST, 0, 0);
                         emit_store(ft);
                         emit_pop(ft);
                         k++;
                     }
                 }
+            } else if (!has_arr && vt.ptr_depth == 0 && vt.base == TY_STRUCT) {
+                /* Local struct copy initializer: hobo_rel_t hr = g_asm.rels[i]; */
+                cc_val_t rv;
+                sz = cc_type_size(vt);
+                if (sz < 2) sz = 2;
+                sz = (uint16_t)((sz + 1u) & 0xFFFEu);
+                g_cc.local_bytes = (uint16_t)(g_cc.local_bytes + sz);
+                off = (int16_t)(-(int16_t)g_cc.local_bytes);
+                add_lsym(vname, vt, off);
+                emit_ir(IR_ADDR_LOCAL, off, 0);
+                rv = parse_assign();
+                emit_ir(IR_COPY, (int16_t)cc_type_size(vt), (uint8_t)(rv.is_far_lval ? 1u : 0u));
             }
         } else {
             uint16_t sz = cc_type_size(vt);
@@ -2063,6 +2181,8 @@ static void parse_stmt(void) {
                     uint16_t k = s_ctrl[i].sw_count++;
                     s_ctrl[i].sw_vals[k] = val;
                     s_ctrl[i].sw_lbls[k] = lbl;
+                } else {
+                    cc_error("Too many switch cases");
                 }
                 break;
             }
@@ -2109,6 +2229,17 @@ static void parse_stmt(void) {
         if (g_cc.tok == TK_SEMI) {
             cc_lex_next();
             emit_ir(IR_RET_VOID, 0, 0);
+        } else if (cc_type_is_struct_val(g_cc.cur_func_ret)) {
+            int16_t sret_off = g_cc.medium_model ? 6 : 4;
+            cc_val_t rv;
+            emit_ir(IR_ADDR_LOCAL, sret_off, 0);
+            emit_ir(IR_LOAD16, 0, 0);
+            rv = parse_expr();
+            expect(TK_SEMI, "';'");
+            emit_ir(IR_COPY, (int16_t)cc_type_size(g_cc.cur_func_ret), (uint8_t)(rv.is_far_lval ? 1u : 0u));
+            emit_ir(IR_ADDR_LOCAL, sret_off, 0);
+            emit_ir(IR_LOAD16, 0, 0);
+            emit_ir(IR_RET, 0, 0);
         } else {
             cc_val_t rv = parse_expr();
             val_to_rval(&rv);
@@ -2122,10 +2253,127 @@ static void parse_stmt(void) {
     /* Expression statement */
     {
         cc_val_t ev = parse_expr();
-        val_to_rval(&ev);
-        emit_pop(ev.type);
+        if (cc_type_is_struct_val(ev.type)) {
+            if (ev.is_lval) emit_ir(IR_POP, 0, 0);
+        } else {
+            val_to_rval(&ev);
+            emit_pop(ev.type);
+        }
         expect(TK_SEMI, "';'");
     }
+}
+
+/* =========================================================================
+ * Streaming Global Initializer Emitter (Pointer Arrays & Struct / Struct Arrays)
+ * ========================================================================= */
+static void emit_const_field_data(cc_type_t ft) {
+    if (ft.ptr_depth > 0 && !ft.is_far && g_cc.tok == TK_STR) {
+        int sid = add_string_literal(g_cc.tok_str, g_cc.tok_str_len);
+        cc_lex_next();
+        asm_out_puts("    dw __S"); asm_out_uint((uint16_t)sid); asm_out_putc('\n');
+        return;
+    }
+    if (ft.ptr_depth == 0 && (ft.base == TY_CHAR || ft.base == TY_UCHAR)) {
+        int16_t v = parse_const_expr();
+        asm_out_puts("    db "); asm_out_int(v); asm_out_putc('\n');
+        return;
+    }
+    if (cc_type_is_32(ft)) {
+        int neg = 0;
+        uint16_t lo = 0, hi = 0;
+        if (g_cc.tok == TK_MINUS) { neg = 1; cc_lex_next(); }
+        if (g_cc.tok == TK_NUM && g_cc.tok_long) {
+            lo = (uint16_t)g_cc.tok_num;
+            hi = (uint16_t)g_cc.tok_num_hi;
+            if (neg) { lo = (uint16_t)(0u - lo); hi = (uint16_t)(0u - hi - (lo != 0 ? 1u : 0u)); }
+            cc_lex_next();
+        } else {
+            int16_t v = parse_const_expr();
+            if (neg) v = (int16_t)(-v);
+            lo = (uint16_t)v;
+            hi = (uint16_t)(v < 0 ? 0xFFFFu : 0u);
+        }
+        asm_out_puts("    dw "); asm_out_int((int16_t)lo);
+        asm_out_puts(", "); asm_out_int((int16_t)hi); asm_out_putc('\n');
+        return;
+    }
+    {
+        int16_t v = parse_const_expr();
+        asm_out_puts("    dw "); asm_out_int(v); asm_out_putc('\n');
+    }
+}
+
+static void emit_struct_elem_data(int16_t sid) {
+    uint16_t fstart = g_cc.structs[sid].field_start;
+    uint16_t fcnt   = g_cc.structs[sid].field_count;
+    uint16_t k = 0;
+    while (g_cc.tok != TK_RBRACE && g_cc.tok != TK_EOF && k < fcnt) {
+        emit_const_field_data(g_cc.fields[fstart + k].type);
+        k++;
+        if (g_cc.tok == TK_COMMA) cc_lex_next();
+        else break;
+    }
+    while (k < fcnt) {
+        uint16_t fsz = cc_type_size(g_cc.fields[fstart + k].type);
+        if (fsz > 0) {
+            asm_out_puts("    times "); asm_out_uint(fsz); asm_out_puts(" db 0\n");
+        }
+        k++;
+    }
+}
+
+static void emit_global_stream_init(const char *name, uint8_t is_static, cc_type_t *dt, int has_arr) {
+    asm_out_puts("section .data\n");
+    if (!is_static) { asm_out_puts("global _"); asm_out_puts(name); asm_out_putc('\n'); }
+    asm_out_putc('_'); asm_out_puts(name); asm_out_puts(":\n");
+
+    cc_lex_next(); /* consume '{' */
+    if (dt->base == TY_STRUCT && dt->ptr_depth == 0) {
+        int16_t sid = dt->struct_id;
+        if (has_arr) {
+            uint16_t cnt = 0;
+            while (g_cc.tok != TK_RBRACE && g_cc.tok != TK_EOF) {
+                expect(TK_LBRACE, "'{'");
+                emit_struct_elem_data(sid);
+                expect(TK_RBRACE, "'}'");
+                cnt++;
+                if (g_cc.tok == TK_COMMA) cc_lex_next();
+                else break;
+            }
+            expect(TK_RBRACE, "'}'");
+            if (dt->array_len == 0) dt->array_len = cnt;
+            if (cnt < dt->array_len) {
+                uint16_t pad = (uint16_t)((dt->array_len - cnt) * g_cc.structs[sid].size);
+                if (pad > 0) {
+                    asm_out_puts("    times "); asm_out_uint(pad); asm_out_puts(" db 0\n");
+                }
+            }
+        } else {
+            emit_struct_elem_data(sid);
+            expect(TK_RBRACE, "'}'");
+        }
+    } else {
+        /* Pointer array (e.g. const char * const tbl[8] = { "al", ... };) */
+        cc_type_t et = *dt;
+        uint16_t cnt = 0;
+        et.array_len  = 0;
+        et.array_len2 = 0;
+        while (g_cc.tok != TK_RBRACE && g_cc.tok != TK_EOF) {
+            emit_const_field_data(et);
+            cnt++;
+            if (g_cc.tok == TK_COMMA) cc_lex_next();
+            else break;
+        }
+        expect(TK_RBRACE, "'}'");
+        if (dt->array_len == 0) dt->array_len = cnt;
+        if (cnt < dt->array_len) {
+            uint16_t pad = (uint16_t)((dt->array_len - cnt) * cc_type_size(et));
+            if (pad > 0) {
+                asm_out_puts("    times "); asm_out_uint(pad); asm_out_puts(" db 0\n");
+            }
+        }
+    }
+    asm_out_putc('\n');
 }
 
 /* =========================================================================
@@ -2175,7 +2423,8 @@ int cc_parse_translation_unit(void) {
             /* Function declaration or definition */
             if (g_cc.tok == TK_LPAREN) {
                 int gidx = add_gsym(name, dt, SYM_FUNC);
-                int16_t param_off = 4; /* [bp+4], [bp+6], ... */
+                int16_t base_off = g_cc.medium_model ? 6 : 4;
+                int16_t param_off = cc_type_is_struct_val(dt) ? (int16_t)(base_off + 2) : base_off;
                 uint16_t far_mask = 0, long_mask = 0;
                 uint8_t  pidx = 0;
 
@@ -2221,7 +2470,12 @@ int cc_parse_translation_unit(void) {
                         }
                         if (cc_type_is_far_ptr(pt) && pidx < 16) far_mask |= (uint16_t)(1u << pidx);
                         else if (cc_type_is_long(pt) && pidx < 16) long_mask |= (uint16_t)(1u << pidx);
-                        param_off = (int16_t)(param_off + (cc_type_is_32(pt) ? 4 : 2));
+                        if (cc_type_is_struct_val(pt)) {
+                            uint16_t ssz = (uint16_t)((cc_type_size(pt) + 1u) & 0xFFFEu);
+                            param_off = (int16_t)(param_off + (int16_t)(ssz < 2 ? 2 : ssz));
+                        } else {
+                            param_off = (int16_t)(param_off + (cc_type_is_32(pt) ? 4 : 2));
+                        }
                         pidx++;
                         if (g_cc.tok == TK_COMMA) cc_lex_next();
                         else break;
@@ -2265,6 +2519,7 @@ int cc_parse_translation_unit(void) {
             {
                 int has_arr = 0;
                 int has_init = 0;
+                int streamed = 0;
                 int init_str_id = -1;
                 int16_t init_vals[64];
                 int16_t init_hi[64];
@@ -2288,7 +2543,12 @@ int cc_parse_translation_unit(void) {
                 if (g_cc.tok == TK_ASSIGN) {
                     has_init = 1;
                     cc_lex_next();
-                    if (g_cc.tok == TK_STR) {
+                    if (g_cc.tok == TK_LBRACE &&
+                        ((dt.base == TY_STRUCT && dt.ptr_depth == 0) ||
+                         (has_arr && dt.ptr_depth > 0))) {
+                        emit_global_stream_init(name, is_static, &dt, has_arr);
+                        streamed = 1;
+                    } else if (g_cc.tok == TK_STR) {
                         init_str_id = add_string_literal(g_cc.tok_str, g_cc.tok_str_len);
                         if (has_arr && dt.array_len == 0) {
                             dt.array_len = (uint16_t)(g_cc.tok_str_len + 1u);
@@ -2359,9 +2619,11 @@ int cc_parse_translation_unit(void) {
                         else if (dt.ptr_depth == 0 && (dt.base == TY_LONG || dt.base == TY_ULONG)) elem_bytes = 4;
                         g_cc.gsyms[gidx].is_static  = is_static;
                         g_cc.gsyms[gidx].is_defined = 1;
-                        cc_x86_emit_global_var(name, is_static, cc_type_size(dt),
-                                               has_init, init_vals, init_hi, init_cnt,
-                                               elem_bytes, init_str_id);
+                        if (!streamed) {
+                            cc_x86_emit_global_var(name, is_static, cc_type_size(dt),
+                                                   has_init, init_vals, init_hi, init_cnt,
+                                                   elem_bytes, init_str_id);
+                        }
                     }
                 }
             }

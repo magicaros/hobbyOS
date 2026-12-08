@@ -108,17 +108,6 @@ extern __udiv32_core
 global __l32_div
 global __l32_mod
 section .text
-_neg_dxax:
-    neg dx
-    neg ax
-    sbb dx, 0
-    ret
-
-_neg_cxbx:
-    neg cx
-    neg bx
-    sbb cx, 0
-    ret
 
 ; Signed 32-bit divide: DX:AX = DX:AX / CX:BX
 __l32_div:
@@ -126,18 +115,24 @@ __l32_div:
     xor si, si          ; sign flag in SI
     test dx, dx
     jns .d_pos1
-    call _neg_dxax
+    neg dx
+    neg ax
+    sbb dx, 0
     xor si, 1
 .d_pos1:
     test cx, cx
     jns .d_pos2
-    call _neg_cxbx
+    neg cx
+    neg bx
+    sbb cx, 0
     xor si, 1
 .d_pos2:
     call __udiv32_core
     test si, si
     jz .d_done
-    call _neg_dxax
+    neg dx
+    neg ax
+    sbb dx, 0
 .d_done:
     pop si
     ret
@@ -148,19 +143,25 @@ __l32_mod:
     xor si, si
     test dx, dx
     jns .m_pos1
-    call _neg_dxax
+    neg dx
+    neg ax
+    sbb dx, 0
     mov si, 1
 .m_pos1:
     test cx, cx
     jns .m_pos2
-    call _neg_cxbx
+    neg cx
+    neg bx
+    sbb cx, 0
 .m_pos2:
     call __udiv32_core
     mov ax, bx
     mov dx, cx
     test si, si
     jz .m_done
-    call _neg_dxax
+    neg dx
+    neg ax
+    sbb dx, 0
 .m_done:
     pop si
     ret

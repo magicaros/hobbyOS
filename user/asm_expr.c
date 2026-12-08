@@ -71,8 +71,9 @@ int asm_find_sym(const char *name) {
     h = sym_hash(full);
     idx = s_sym_head[h];
     while (idx >= 0) {
-        if (g_asm.syms[idx].name[0] == full[0] &&
-            far_strcmp_near(g_asm.syms[idx].name, full) == 0) {
+        const char __far *sn = g_asm.sym_names + g_asm.syms[idx].name_off;
+        if (sn[0] == full[0] &&
+            far_strcmp_near(sn, full) == 0) {
             return (int)idx;
         }
         idx = g_asm.syms[idx].next_hash;
@@ -93,7 +94,18 @@ int asm_add_sym(const char *name) {
     }
     idx = (int)g_asm.sym_count++;
     h = sym_hash(full);
-    far_strcpy_from_near(g_asm.syms[idx].name, full, ASM_SYM_NAME_LEN);
+    {
+        uint16_t nlen = (uint16_t)asm_strlen(full);
+        if (nlen >= ASM_SYM_NAME_LEN) nlen = ASM_SYM_NAME_LEN - 1;
+        if ((uint16_t)(g_asm.sym_pool_used + nlen + 1u) > ASM_SYM_POOL ||
+            (uint16_t)(g_asm.sym_pool_used + nlen + 1u) < g_asm.sym_pool_used) {
+            asm_error("Symbol name pool full");
+            return -1;
+        }
+        g_asm.syms[idx].name_off = g_asm.sym_pool_used;
+        far_strcpy_from_near(g_asm.sym_names + g_asm.sym_pool_used, full, (int)(nlen + 1u));
+        g_asm.sym_pool_used = (uint16_t)(g_asm.sym_pool_used + nlen + 1u);
+    }
     g_asm.syms[idx].value     = 0;
     g_asm.syms[idx].section   = HOBO_SEC_TEXT;
     g_asm.syms[idx].flags     = HOBO_SYM_LOCAL;

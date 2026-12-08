@@ -26,12 +26,13 @@
 #define LD_MAX_LIB_MEMBERS 128
 #define LD_MAX_SYMS        1024
 #define LD_SYM_REF         0x80 /* internal flag: symbol referenced by a relocation */
-#define LD_MAX_RELS        3072
-#define LD_MAX_MZRELS      512
-#define LD_SYM_NAME_LEN    ASM_SYM_NAME_LEN  /* 40 */
+#define LD_MAX_RELS        6144
+#define LD_MAX_MZRELS      4096
+#define LD_MAX_CSEGS       4
+#define LD_SYM_NAME_LEN    ASM_SYM_NAME_LEN  /* 48 */
 #define LD_PATH_MAX        64
 
-#define LD_TEXT_MAX        61440u            /* 60 KB combined .text */
+#define LD_TEXT_MAX        61440u            /* 60 KB per code segment */
 #define LD_DATA_MAX        32768u            /* 32 KB combined .data */
 #define LD_DEFAULT_STACK 4096u
 
@@ -71,6 +72,7 @@ typedef struct {
     uint16_t bss_size;
     uint16_t sym_base;
     uint16_t sym_count;
+    uint8_t  text_cseg;   /* Code segment index (0..LD_MAX_CSEGS-1) */
 } ld_obj_t;
 
 /* Internal merged symbol entry (stored in far MCB segment) */
@@ -122,8 +124,16 @@ typedef struct {
     uint16_t bss_vma;
     uint16_t text_paras;
     uint16_t dgroup_para;
+    uint16_t entry_cs;
     uint16_t entry_ip;
     uint16_t init_sp;
+
+    /* Multi-segment .text (1 segment for .BIN, up to LD_MAX_CSEGS for MZ .EXE) */
+    uint8_t  cseg_count;
+    uint16_t cseg_seg[LD_MAX_CSEGS];
+    uint16_t cseg_size[LD_MAX_CSEGS];
+    uint16_t cseg_para[LD_MAX_CSEGS];
+    uint8_t __far *cseg_buf[LD_MAX_CSEGS];
 
     /* Far MCB buffers */
     uint16_t seg_text;
@@ -405,11 +415,36 @@ static int ld_load_object_at(uint8_t obj_idx, const char *path, const char *disp
         return 0;
     }
 
-    /* Check combined section capacities */
-    if ((uint16_t)(g_ld.text_size + hdr.text_size) < g_ld.text_size ||
-        (uint16_t)(g_ld.text_size + hdr.text_size) > LD_TEXT_MAX) {
-        ld_error("Combined .text exceeds 48 KB limit");
-        return 0;
+    /* Select (or allocate) a code segment with enough room for hdr.text_size */
+    {
+        uint8_t chosen = 0xFF;
+        uint8_t c;
+        for (c = 0; c < g_ld.cseg_count; c++) {
+            if ((uint16_t)(g_ld.cseg_size[c] + hdr.text_size) >= g_ld.cseg_size[c] &&
+                (uint16_t)(g_ld.cseg_size[c] + hdr.text_size) <= LD_TEXT_MAX) {
+                chosen = c;
+                break;
+            }
+        }
+        if (chosen == 0xFF) {
+            if (g_ld.fmt == LD_FMT_EXE && g_ld.cseg_count < LD_MAX_CSEGS && hdr.text_size <= LD_TEXT_MAX) {
+                uint16_t seg = os_mem_alloc((uint16_t)(LD_TEXT_MAX >> 4));
+                if (!seg) {
+                    ld_error("Out of memory allocating extra code segment");
+                    return 0;
+                }
+                chosen = g_ld.cseg_count++;
+                g_ld.cseg_seg[chosen]  = seg;
+                g_ld.cseg_buf[chosen]  = (uint8_t __far *)MK_FP(seg, 0);
+                g_ld.cseg_size[chosen] = 0;
+                g_ld.cseg_para[chosen] = 0;
+            } else {
+                ld_error("Combined .text exceeds segment capacity");
+                return 0;
+            }
+        }
+        obj->text_cseg = chosen;
+        obj->text_base = g_ld.cseg_size[chosen];
     }
     if ((uint16_t)(g_ld.data_size + hdr.data_size) < g_ld.data_size ||
         (uint16_t)(g_ld.data_size + hdr.data_size) > LD_DATA_MAX) {
@@ -421,11 +456,10 @@ static int ld_load_object_at(uint8_t obj_idx, const char *path, const char *disp
         return 0;
     }
     if ((uint16_t)(g_ld.rel_count + hdr.rel_count) > LD_MAX_RELS) {
-        ld_error("Combined relocation table full (max 2048)");
+        ld_error("Combined relocation table full (max 4096)");
         return 0;
     }
 
-    obj->text_base = g_ld.text_size;
     obj->text_size = hdr.text_size;
     obj->data_base = g_ld.data_size;
     obj->data_size = hdr.data_size;
@@ -438,12 +472,13 @@ static int ld_load_object_at(uint8_t obj_idx, const char *path, const char *disp
 
     /* Read .text */
     if (hdr.text_size > 0) {
-        if (!read_chunked(path, g_ld.buf_text + obj->text_base, hdr.text_size, off)) {
-            ld_error_s("Failed reading .text section", path);
+        if (!read_chunked(path, g_ld.cseg_buf[obj->text_cseg] + obj->text_base, hdr.text_size, off)) {
+            ld_error_s("Failed reading .text section", display_name);
             return 0;
         }
         off += (uint32_t)hdr.text_size;
-        g_ld.text_size = (uint16_t)(g_ld.text_size + hdr.text_size);
+        g_ld.cseg_size[obj->text_cseg] = (uint16_t)(g_ld.cseg_size[obj->text_cseg] + hdr.text_size);
+        g_ld.text_size = g_ld.cseg_size[0];
     }
 
     /* Read .data */
@@ -718,20 +753,28 @@ static int ld_layout_and_resolve(void) {
     uint16_t i;
 
     if (g_ld.fmt == LD_FMT_BIN) {
-        g_ld.text_vma    = g_ld.base_addr;
-        g_ld.data_vma    = (uint16_t)(g_ld.text_vma + g_ld.text_size);
-        g_ld.bss_vma     = (uint16_t)(g_ld.data_vma + g_ld.data_size);
-        g_ld.text_paras  = 0;
-        g_ld.dgroup_para = 0;
-        g_ld.entry_ip    = g_ld.text_vma;
-        g_ld.init_sp     = 0xFEFEu;
+        g_ld.text_vma     = g_ld.base_addr;
+        g_ld.data_vma     = (uint16_t)(g_ld.text_vma + g_ld.cseg_size[0]);
+        g_ld.bss_vma      = (uint16_t)(g_ld.data_vma + g_ld.data_size);
+        g_ld.text_paras   = 0;
+        g_ld.dgroup_para  = 0;
+        g_ld.cseg_para[0] = 0;
+        g_ld.entry_cs     = 0;
+        g_ld.entry_ip     = g_ld.text_vma;
+        g_ld.init_sp      = 0xFEFEu;
     } else {
-        /* Small-model MZ .EXE: .text at load_seg:0000, DGROUP (.data+.bss+stack) at load_seg + text_paras */
-        uint16_t bss_end;
-        g_ld.text_vma    = 0x0000u;
-        g_ld.text_paras  = (uint16_t)((g_ld.text_size + 15u) >> 4);
-        if (g_ld.text_paras == 0) g_ld.text_paras = 1;
-        g_ld.dgroup_para = g_ld.text_paras;
+        /* MZ .EXE: 1..LD_MAX_CSEGS paragraph-aligned code segments + DGROUP (.data+.bss+stack) */
+        uint16_t bss_end, cur_para = 0;
+        uint8_t c;
+        g_ld.text_vma = 0x0000u;
+        for (c = 0; c < g_ld.cseg_count; c++) {
+            uint16_t paras = (uint16_t)((g_ld.cseg_size[c] + 15u) >> 4);
+            if (paras == 0) paras = 1;
+            g_ld.cseg_para[c] = cur_para;
+            cur_para = (uint16_t)(cur_para + paras);
+        }
+        g_ld.text_paras  = cur_para;
+        g_ld.dgroup_para = cur_para;
         g_ld.data_vma    = 0x0000u;
         g_ld.bss_vma     = g_ld.data_size;
         bss_end = (uint16_t)((g_ld.bss_vma + g_ld.bss_size + 1u) & 0xFFFEu);
@@ -741,6 +784,7 @@ static int ld_layout_and_resolve(void) {
             return 0;
         }
         g_ld.init_sp  = (uint16_t)((bss_end + g_ld.stack_size) & 0xFFFEu);
+        g_ld.entry_cs = 0;
         g_ld.entry_ip = 0x0000u;
     }
 
@@ -752,7 +796,7 @@ static int ld_layout_and_resolve(void) {
 
         if (s->section == HOBO_SEC_TEXT) {
             s->final_off = (uint16_t)(g_ld.text_vma + obj->text_base + s->value);
-            s->final_seg = 0;
+            s->final_seg = g_ld.cseg_para[obj->text_cseg];
         } else if (s->section == HOBO_SEC_DATA) {
             s->final_off = (uint16_t)(g_ld.data_vma + obj->data_base + s->value);
             s->final_seg = g_ld.dgroup_para;
@@ -794,12 +838,14 @@ static int ld_layout_and_resolve(void) {
         } else if (g_ld.syms[eidx].section != HOBO_SEC_TEXT) {
             ld_error_s("Entry symbol is not in .text section", g_ld.entry_sym);
         } else {
+            g_ld.entry_cs = g_ld.syms[eidx].final_seg;
             g_ld.entry_ip = g_ld.syms[eidx].final_off;
         }
     } else if (g_ld.fmt == LD_FMT_EXE) {
         int eidx = ld_find_global_near("_start");
         if (eidx < 0) eidx = ld_find_global_near("_ustart");
         if (eidx >= 0 && g_ld.syms[eidx].section == HOBO_SEC_TEXT) {
+            g_ld.entry_cs = g_ld.syms[eidx].final_seg;
             g_ld.entry_ip = g_ld.syms[eidx].final_off;
         }
     }
@@ -823,8 +869,9 @@ static int ld_apply_relocs(void) {
         if (!s->resolved) continue;
 
         if (r->section == HOBO_SEC_TEXT) {
-            buf       = g_ld.buf_text;
-            sec_limit = g_ld.text_size;
+            uint8_t c = g_ld.objs[r->obj_idx].text_cseg;
+            buf       = g_ld.cseg_buf[c];
+            sec_limit = g_ld.cseg_size[c];
             site_vma  = (uint16_t)(g_ld.text_vma + r->offset);
         } else if (r->section == HOBO_SEC_DATA) {
             buf       = g_ld.buf_data;
@@ -875,13 +922,14 @@ static int ld_apply_relocs(void) {
                 continue;
             }
             if (g_ld.mzrel_count >= LD_MAX_MZRELS) {
-                ld_error("MZ relocation table full (max 512)");
+                ld_error("MZ relocation table full (max 2048)");
                 continue;
             }
             buf[r->offset]     = (uint8_t)(s->final_seg & 0xFF);
             buf[r->offset + 1] = (uint8_t)((s->final_seg >> 8) & 0xFF);
             g_ld.mzrels[g_ld.mzrel_count].offset  = r->offset;
-            g_ld.mzrels[g_ld.mzrel_count].segment = (r->section == HOBO_SEC_DATA) ? g_ld.dgroup_para : 0;
+            g_ld.mzrels[g_ld.mzrel_count].segment = (r->section == HOBO_SEC_DATA)
+                ? g_ld.dgroup_para : g_ld.cseg_para[g_ld.objs[r->obj_idx].text_cseg];
             g_ld.mzrel_count++;
         } else {
             ld_error("Unknown HOBO relocation type");
@@ -918,25 +966,28 @@ static int ld_write_exe(const char *path) {
     uint16_t rel_bytes = (uint16_t)(g_ld.mzrel_count * (uint16_t)sizeof(mz_reloc_t));
     uint16_t hdr_bytes = (uint16_t)(((uint16_t)sizeof(mz_header_t) + rel_bytes + 15u) & 0xFFF0u);
     uint16_t hdr_pad;
-    uint16_t text_padded;
-    uint16_t text_pad;
-    uint16_t img_lo, pages, rem;
+    uint16_t pages, rem;
     uint16_t minalloc_bytes;
+    uint8_t c;
 
     if (hdr_bytes < 32u) hdr_bytes = 32u;
     hdr_pad = (uint16_t)(hdr_bytes - (uint16_t)sizeof(mz_header_t) - rel_bytes);
 
-    text_padded = (uint16_t)(g_ld.text_paras << 4);
-    text_pad    = (uint16_t)(text_padded - g_ld.text_size);
-
-    /* Compute 512-byte MZ page count (e_cp) and last-page remainder (e_cblp) in pure 16-bit math */
-    img_lo = (uint16_t)(hdr_bytes + text_padded);
-    pages  = (uint16_t)((img_lo >> 9) + (g_ld.data_size >> 9));
-    rem    = (uint16_t)((img_lo & 511u) + (g_ld.data_size & 511u));
-    if (rem >= 512u) {
-        pages++;
-        rem = (uint16_t)(rem - 512u);
+    /* Compute 512-byte MZ page count (e_cp) and last-page remainder (e_cblp) across all code segs + DGROUP */
+    pages = (uint16_t)(hdr_bytes >> 9);
+    rem   = (uint16_t)(hdr_bytes & 511u);
+    for (c = 0; c < g_ld.cseg_count; c++) {
+        uint16_t paras = (uint16_t)((g_ld.cseg_size[c] + 15u) >> 4);
+        uint16_t padded;
+        if (paras == 0) paras = 1;
+        padded = (uint16_t)(paras << 4);
+        pages = (uint16_t)(pages + (padded >> 9));
+        rem   = (uint16_t)(rem + (padded & 511u));
+        if (rem >= 512u) { pages++; rem = (uint16_t)(rem - 512u); }
     }
+    pages = (uint16_t)(pages + (g_ld.data_size >> 9));
+    rem   = (uint16_t)(rem + (g_ld.data_size & 511u));
+    if (rem >= 512u) { pages++; rem = (uint16_t)(rem - 512u); }
 
     minalloc_bytes = (uint16_t)(g_ld.bss_size + g_ld.stack_size);
 
@@ -951,7 +1002,7 @@ static int ld_write_exe(const char *path) {
     hdr.e_sp       = g_ld.init_sp;
     hdr.e_csum     = 0;
     hdr.e_ip       = g_ld.entry_ip;
-    hdr.e_cs       = 0;
+    hdr.e_cs       = g_ld.entry_cs;
     hdr.e_lfarlc   = (uint16_t)sizeof(mz_header_t);
     hdr.e_ovno     = 0;
 
@@ -962,11 +1013,18 @@ static int ld_write_exe(const char *path) {
     if (hdr_pad > 0) {
         if (!write_zeros(path, hdr_pad, &off, &started)) return 0;
     }
-    if (g_ld.text_size > 0) {
-        if (!write_chunked(path, g_ld.buf_text, g_ld.text_size, &off, &started)) return 0;
-    }
-    if (text_pad > 0) {
-        if (!write_zeros(path, text_pad, &off, &started)) return 0;
+    for (c = 0; c < g_ld.cseg_count; c++) {
+        uint16_t paras = (uint16_t)((g_ld.cseg_size[c] + 15u) >> 4);
+        uint16_t padded, pad;
+        if (paras == 0) paras = 1;
+        padded = (uint16_t)(paras << 4);
+        pad    = (uint16_t)(padded - g_ld.cseg_size[c]);
+        if (g_ld.cseg_size[c] > 0) {
+            if (!write_chunked(path, g_ld.cseg_buf[c], g_ld.cseg_size[c], &off, &started)) return 0;
+        }
+        if (pad > 0) {
+            if (!write_zeros(path, pad, &off, &started)) return 0;
+        }
     }
     if (g_ld.data_size > 0) {
         if (!write_chunked(path, g_ld.buf_data, g_ld.data_size, &off, &started)) return 0;
@@ -1111,10 +1169,20 @@ static int alloc_buffers(void) {
     g_ld.syms     = (ld_sym_t __far *)MK_FP(g_ld.seg_syms, 0);
     g_ld.rels     = (ld_rel_t __far *)MK_FP(g_ld.seg_rels, 0);
     g_ld.mzrels   = (mz_reloc_t __far *)MK_FP(g_ld.seg_mzrels, 0);
+
+    g_ld.cseg_count   = 1;
+    g_ld.cseg_seg[0]  = g_ld.seg_text;
+    g_ld.cseg_buf[0]  = g_ld.buf_text;
+    g_ld.cseg_size[0] = 0;
+    g_ld.cseg_para[0] = 0;
     return 1;
 }
 
 static void free_buffers(void) {
+    uint8_t c;
+    for (c = 1; c < g_ld.cseg_count; c++) {
+        if (g_ld.cseg_seg[c]) os_mem_free(g_ld.cseg_seg[c]);
+    }
     if (g_ld.seg_text)   os_mem_free(g_ld.seg_text);
     if (g_ld.seg_data)   os_mem_free(g_ld.seg_data);
     if (g_ld.seg_syms)   os_mem_free(g_ld.seg_syms);

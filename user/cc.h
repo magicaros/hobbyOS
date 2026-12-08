@@ -32,10 +32,10 @@
 #define CC_MAX_STRUCTS     64
 #define CC_MAX_FIELDS      256
 #define CC_MAX_TYPEDEFS    64
-#define CC_MAX_IR          3072
+#define CC_MAX_IR          6144
 #define CC_STRPOOL_MAX     8192u
-#define CC_MAX_STRINGS     256
-#define CC_MAX_SWITCH_CASE 64
+#define CC_MAX_STRINGS     384
+#define CC_MAX_SWITCH_CASE 160
 #define CC_MAX_LOOP_DEPTH  16
 
 /* =========================================================================
@@ -199,7 +199,9 @@ enum {
     IR_FSTORE16,     /* pop val, pop off, pop es; mov [es:off], ax; push val */
     IR_FSTORE32,     /* pop lo, pop hi, pop off, pop es; store 32-bit; push hi, lo */
     IR_FADD_OFF,     /* pop delta16, pop off, pop seg; push seg; push (off + delta16) */
-    IR_FSUB_OFF      /* pop delta16, pop off, pop seg; push seg; push (off - delta16) */
+    IR_FSUB_OFF,     /* pop delta16, pop off, pop seg; push seg; push (off - delta16) */
+    IR_COPY,         /* copy arg bytes from src addr (top) to dst addr (below); arg2: bit0=src_far, bit1=dst_far */
+    IR_PUSH_STRUCT   /* pop src addr (arg2=src_far), push ((arg+1)&~1) bytes onto stack */
 };
 
 typedef struct {
@@ -224,6 +226,7 @@ typedef struct {
  * ========================================================================= */
 typedef struct {
     uint16_t errors;
+    uint8_t  medium_model; /* 1 = -mm (far calls, retf, [bp+6] params) */
     char     cur_file[CC_PATH_MAX];
     uint16_t cur_line;
     char     inc_dir[CC_PATH_MAX];
