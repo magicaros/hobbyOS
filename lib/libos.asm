@@ -87,14 +87,13 @@ _os_keyb_kbhit_direct:
 ; === MEMBER: OS_KSETMAP ===
 global _os_keyb_set_map
 section .text
-; int os_keyb_set_map(const os_keymap_t *map)
+; int os_keyb_set_map(const os_keymap_t __far *map)
 _os_keyb_set_map:
     push bp
     mov bp, sp
     push di
     mov di, [bp + 4]
-    push ds
-    pop es
+    mov es, [bp + 6]
     mov ah, 0x50
     int 0x21
     pop di
@@ -104,14 +103,13 @@ _os_keyb_set_map:
 ; === MEMBER: OS_KNAME ===
 global _os_keyb_get_name
 section .text
-; int os_keyb_get_name(char *name_buf)
+; int os_keyb_get_name(char __far *name_buf)
 _os_keyb_get_name:
     push bp
     mov bp, sp
     push di
     mov di, [bp + 4]
-    push ds
-    pop es
+    mov es, [bp + 6]
     mov ah, 0x51
     int 0x21
     pop di
@@ -273,16 +271,15 @@ _os_file_size:
 ; === MEMBER: OS_FREAD ===
 global _os_file_read
 section .text
-; uint16_t os_file_read(const char *path, void *buf, uint16_t max_len)
+; uint16_t os_file_read(const char *path, void __far *buf, uint16_t max_len)
 _os_file_read:
     push bp
     mov bp, sp
     push di
     mov bx, [bp + 4]
     mov di, [bp + 6]
-    mov cx, [bp + 8]
-    push ds
-    pop es
+    mov es, [bp + 8]
+    mov cx, [bp + 10]
     mov ah, 0x10
     int 0x21
     pop di
@@ -292,16 +289,15 @@ _os_file_read:
 ; === MEMBER: OS_FWRITE ===
 global _os_file_write
 section .text
-; uint16_t os_file_write(const char *path, const void *buf, uint16_t len)
+; uint16_t os_file_write(const char *path, const void __far *buf, uint16_t len)
 _os_file_write:
     push bp
     mov bp, sp
     push di
     mov bx, [bp + 4]
     mov di, [bp + 6]
-    mov cx, [bp + 8]
-    push ds
-    pop es
+    mov es, [bp + 8]
+    mov cx, [bp + 10]
     mov ah, 0x11
     int 0x21
     pop di
@@ -311,8 +307,8 @@ _os_file_write:
 ; === MEMBER: OS_FRDOFF ===
 global _os_file_read_offset
 section .text
-; uint16_t os_file_read_offset(const char *path, void *buf, uint16_t max_len, uint32_t offset)
-; [bp+4]=path, [bp+6]=buf, [bp+8]=max_len, [bp+10]=off_lo, [bp+12]=off_hi
+; uint16_t os_file_read_offset(const char *path, void __far *buf, uint16_t max_len, uint32_t offset)
+; [bp+4]=path, [bp+6]=buf_off, [bp+8]=buf_seg, [bp+10]=max_len, [bp+12]=off_lo, [bp+14]=off_hi
 _os_file_read_offset:
     push bp
     mov bp, sp
@@ -320,11 +316,10 @@ _os_file_read_offset:
     push di
     mov bx, [bp + 4]
     mov di, [bp + 6]
-    mov cx, [bp + 8]
-    mov si, [bp + 10]
-    mov dx, [bp + 12]
-    push ds
-    pop es
+    mov es, [bp + 8]
+    mov cx, [bp + 10]
+    mov si, [bp + 12]
+    mov dx, [bp + 14]
     mov ah, 0x2B
     int 0x21
     pop di
@@ -335,7 +330,7 @@ _os_file_read_offset:
 ; === MEMBER: OS_FWROFF ===
 global _os_file_write_offset
 section .text
-; uint16_t os_file_write_offset(const char *path, const void *buf, uint16_t len, uint32_t offset)
+; uint16_t os_file_write_offset(const char *path, const void __far *buf, uint16_t len, uint32_t offset)
 _os_file_write_offset:
     push bp
     mov bp, sp
@@ -343,11 +338,10 @@ _os_file_write_offset:
     push di
     mov bx, [bp + 4]
     mov di, [bp + 6]
-    mov cx, [bp + 8]
-    mov si, [bp + 10]
-    mov dx, [bp + 12]
-    push ds
-    pop es
+    mov es, [bp + 8]
+    mov cx, [bp + 10]
+    mov si, [bp + 12]
+    mov dx, [bp + 14]
     mov ah, 0x2C
     int 0x21
     pop di
@@ -358,7 +352,7 @@ _os_file_write_offset:
 ; === MEMBER: OS_DIR ===
 global _os_dir_entry
 section .text
-; int os_dir_entry(uint16_t index, os_dir_entry_t *entry)
+; int os_dir_entry(uint16_t index, os_dir_entry_t __far *entry)
 _os_dir_entry:
     push bp
     mov bp, sp
@@ -366,8 +360,7 @@ _os_dir_entry:
     xor bx, bx
     mov cx, [bp + 4]
     mov di, [bp + 6]
-    push ds
-    pop es
+    mov es, [bp + 8]
     mov ah, 0x14
     int 0x21
     pop di
@@ -377,7 +370,7 @@ _os_dir_entry:
 ; === MEMBER: OS_DIRAT ===
 global _os_dir_entry_at
 section .text
-; int os_dir_entry_at(const char *path, uint16_t index, os_dir_entry_t *entry)
+; int os_dir_entry_at(const char *path, uint16_t index, os_dir_entry_t __far *entry)
 _os_dir_entry_at:
     push bp
     mov bp, sp
@@ -385,8 +378,7 @@ _os_dir_entry_at:
     mov bx, [bp + 4]
     mov cx, [bp + 6]
     mov di, [bp + 8]
-    push ds
-    pop es
+    mov es, [bp + 10]
     mov ah, 0x14
     int 0x21
     pop di

@@ -85,7 +85,7 @@ void cc_error_s(const char *msg, const char *arg) {
 /* =========================================================================
  * Buffered ASM Output Writer (with 1-line peephole filter)
  * ========================================================================= */
-#define OUT_BUF_SZ  1024
+#define OUT_BUF_SZ  4096
 #define LINE_BUF_SZ 128
 static uint8_t  s_out_buf[OUT_BUF_SZ];
 static uint16_t s_out_pos;

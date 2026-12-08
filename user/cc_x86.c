@@ -350,20 +350,26 @@ void cc_x86_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes)
                 continue;
             }
         }
-        /* Peephole 2: IR_CONST + IR_ADD/IR_SUB/IR_AND/IR_OR/IR_XOR/shifts */
+        /* Peephole 2: IR_CONST + IR_ADD/IR_SUB/IR_FADD_OFF/IR_FSUB_OFF/IR_AND/IR_OR/IR_XOR/shifts */
         if (ins.op == IR_CONST && rem >= 2u) {
             uint8_t nop = g_cc.ir[i + 1u].op;
-            if (nop == IR_ADD || nop == IR_SUB) {
+            if (nop == IR_ADD || nop == IR_SUB || nop == IR_FADD_OFF || nop == IR_FSUB_OFF) {
+                int is_add = (nop == IR_ADD || nop == IR_FADD_OFF);
                 asm_out_puts("    pop ax\n    ");
                 if (ins.arg == 1) {
-                    asm_out_puts(nop == IR_ADD ? "inc ax\n    push ax\n" : "dec ax\n    push ax\n");
+                    asm_out_puts(is_add ? "inc ax\n    push ax\n" : "dec ax\n    push ax\n");
                 } else if (ins.arg == 0) {
                     asm_out_puts("push ax\n");
                 } else {
-                    asm_out_puts(nop == IR_ADD ? "add ax, " : "sub ax, ");
+                    asm_out_puts(is_add ? "add ax, " : "sub ax, ");
                     asm_out_int(ins.arg);
                     asm_out_puts("\n    push ax\n");
                 }
+                i++;
+                continue;
+            }
+            if (nop == IR_SHL32 && ins.arg == 16) {
+                asm_out_puts("    pop ax\n    pop dx\n    mov dx, ax\n    xor ax, ax\n    push dx\n    push ax\n");
                 i++;
                 continue;
             }
@@ -387,12 +393,30 @@ void cc_x86_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes)
                 continue;
             }
         }
-        /* Peephole 3: IR_STORE8/16 + IR_POP */
+        /* Peephole 3: IR_STORE8/16/FSTORE8/16 + IR_POP, IR_STORE32/FSTORE32 + IR_POP32 */
         if ((ins.op == IR_STORE8 || ins.op == IR_STORE16) &&
             rem >= 2u && g_cc.ir[i + 1u].op == IR_POP) {
             asm_out_puts(ins.op == IR_STORE8
                 ? "    pop ax\n    pop bx\n    mov [bx], al\n"
                 : "    pop ax\n    pop bx\n    mov [bx], ax\n");
+            i++;
+            continue;
+        }
+        if ((ins.op == IR_FSTORE8 || ins.op == IR_FSTORE16) &&
+            rem >= 2u && g_cc.ir[i + 1u].op == IR_POP) {
+            asm_out_puts(ins.op == IR_FSTORE8
+                ? "    pop ax\n    pop bx\n    pop es\n    mov [es:bx], al\n"
+                : "    pop ax\n    pop bx\n    pop es\n    mov [es:bx], ax\n");
+            i++;
+            continue;
+        }
+        if (ins.op == IR_STORE32 && rem >= 2u && g_cc.ir[i + 1u].op == IR_POP32) {
+            asm_out_puts("    pop ax\n    pop dx\n    pop bx\n    mov [bx], ax\n    mov [bx + 2], dx\n");
+            i++;
+            continue;
+        }
+        if (ins.op == IR_FSTORE32 && rem >= 2u && g_cc.ir[i + 1u].op == IR_POP32) {
+            asm_out_puts("    pop ax\n    pop dx\n    pop bx\n    pop es\n    mov [es:bx], ax\n    mov [es:bx + 2], dx\n");
             i++;
             continue;
         }
@@ -751,6 +775,47 @@ void cc_x86_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes)
 
             case IR_RET32:
                 asm_out_puts("    pop ax\n    pop dx\n    jmp .epilogue\n");
+                break;
+
+            /* Far pointer (32-bit seg:off) codegen */
+            case IR_NEAR_TO_FAR:
+                asm_out_puts("    pop ax\n    push ds\n    push ax\n");
+                break;
+
+            case IR_FLOAD8:
+                asm_out_puts("    pop bx\n    pop es\n    mov al, [es:bx]\n    cbw\n    push ax\n");
+                break;
+
+            case IR_FLOADU8:
+                asm_out_puts("    pop bx\n    pop es\n    mov al, [es:bx]\n    xor ah, ah\n    push ax\n");
+                break;
+
+            case IR_FLOAD16:
+                asm_out_puts("    pop bx\n    pop es\n    mov ax, [es:bx]\n    push ax\n");
+                break;
+
+            case IR_FLOAD32:
+                asm_out_puts("    pop bx\n    pop es\n    mov ax, [es:bx + 2]\n    push ax\n    mov ax, [es:bx]\n    push ax\n");
+                break;
+
+            case IR_FSTORE8:
+                asm_out_puts("    pop ax\n    pop bx\n    pop es\n    mov [es:bx], al\n    push ax\n");
+                break;
+
+            case IR_FSTORE16:
+                asm_out_puts("    pop ax\n    pop bx\n    pop es\n    mov [es:bx], ax\n    push ax\n");
+                break;
+
+            case IR_FSTORE32:
+                asm_out_puts("    pop ax\n    pop dx\n    pop bx\n    pop es\n    mov [es:bx], ax\n    mov [es:bx + 2], dx\n    push dx\n    push ax\n");
+                break;
+
+            case IR_FADD_OFF:
+                asm_out_puts("    pop bx\n    pop ax\n    add ax, bx\n    push ax\n");
+                break;
+
+            case IR_FSUB_OFF:
+                asm_out_puts("    pop bx\n    pop ax\n    sub ax, bx\n    push ax\n");
                 break;
         }
     }

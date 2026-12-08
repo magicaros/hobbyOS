@@ -148,7 +148,7 @@ build/sample.vga: tools/gen_vga.py
 	mkdir -p build
 	python3 tools/gen_vga.py $@
 
-$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm build/lib_crt0.o build/libos.lib build/rt86.lib lib/hobbyos.h $(wildcard c/*.c) user/volume.c user/keyb.c
+$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm build/lib_crt0.o build/libos.lib build/rt86.lib lib/hobbyos.h user/asm.h $(wildcard c/*.c) user/volume.c user/keyb.c user/ar.c
 	dd if=/dev/zero of=$@ bs=512 count=20808 status=none
 	/usr/sbin/mkfs.fat -a -F 16 -s 4 -R 1 -f 2 -r 512 -g 4/17 -M 0xF8 -D 0x80 -n "HOBBYOS" $@ >/dev/null
 	python3 tools/fat16.py $@ build/boot.bin \
@@ -182,6 +182,7 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		build/ld.exe:/BIN/LD.EXE \
 		build/cc.exe:/BIN/CC.EXE \
 		lib/hobbyos.h:/INC/HOBBYOS.H \
+		user/asm.h:/INC/ASM.H \
 		build/lib_crt0.o:/LIB/CRT0.O \
 		build/libos.lib:/LIB/LIBOS.LIB \
 		build/rt86.lib:/LIB/RT86.LIB \
@@ -190,8 +191,10 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		c/p2lib.c:/C/P2LIB.C \
 		c/p2main.c:/C/P2MAIN.C \
 		c/p2btest.c:/C/P2BTEST.C \
+		c/fartest.c:/C/FARTEST.C \
 		user/keyb.c:/C/KEYB.C \
 		user/volume.c:/C/VOLUME.C \
+		user/ar.c:/C/AR.C \
 		asm/defs.inc:/ASM/DEFS.INC \
 		asm/hello.asm:/ASM/HELLO.ASM \
 		asm/objtest.asm:/ASM/OBJTEST.ASM \

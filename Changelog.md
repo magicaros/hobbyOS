@@ -2,6 +2,15 @@
 
 ## Revision 1.0.5 (2026-12-08)
 
+- **Native `__far` Pointer Support in `CC.EXE` & Self-Hosting `/BIN/AR.EXE` (`user/cc.h`, `user/cc_lex.c`, `user/cc_parse.c`, `user/cc_x86.c`, `user/cc.c`, `user/asm.c`, `user/crt0_mz.asm`, `lib/hobbyos.h`, `lib/libos.asm`, `c/fartest.c`, `/C/AR.C`, `/INC/ASM.H`)**:
+  - **First-Class 32-Bit `seg:off` Far Pointers**: added `__far`/`far` qualifier (`TK_FAR`, `cc_type_t.is_far`, `sizeof(T __far *) == 4`, `[off:16, seg:16]` layout matching Open Watcom & `DX:AX` returns), far lvalue tracking (`is_far_lval`), far dereference/indexing/struct-member access (`*fp`, `fp[i]`, `fp->field`, `s[i].name[k]`, `&fp->field`), far pointer arithmetic (`+`, `-`, `++`, `--`, `+=`, `-=` adjusting 16-bit offset while preserving segment), implicit near→far (`DS:off`) and 16→32-bit `long` function-argument auto-promotion (`far_param_mask` / `long_param_mask`), and 10 far IR opcodes (`IR_NEAR_TO_FAR`, `IR_FLOAD8/U8/16/32`, `IR_FSTORE8/16/32`, `IR_FADD_OFF`, `IR_FSUB_OFF`).
+  - **Inline `MK_FP` & Far `LIBOS.LIB` ABI Alignment**: added a `<< 16` IR peephole so standard `MK_FP(seg, off)` compiles inline with zero `RT86.LIB` calls, and updated the 8 far-buffer `LIBOS.LIB` stubs (`os_file_read`/`write`/`read_offset`/`write_offset`, `os_dir_entry`/`at`, `os_keyb_set_map`/`get_name`) to take true `seg:off` far pointers matching Watcom's `include/hobbyos.h`.
+  - **Toolchain Reliability, MZ `.EXE` Args & I/O Speedups**: added `CS != SS` PSP command-line argument forwarding (`ES:0080 -> DS:FF00`) to `lib/crt0.asm` so `-f exe` binaries receive CLI args identically to `.BIN` (verified `cc -f exe /C/KEYB.C -o /KEYB2.EXE` + `/KEYB2.EXE fr`), increased MZ `.EXE` stack in `user/crt0_mz.asm` from 4 KB → 8 KB, buffered `ASM.EXE`'s `write_obj_output()` through a 1 KB buffer (cutting ~1,078 individual 8-byte FAT16 writes down to ~16 on `AR.O`), and bumped `CC.EXE`'s ASM output buffer to 4 KB and `ASM.EXE`'s source read buffer to 2 KB.
+  - **On-Target Book8088 Verification & Self-Hosting Milestone**:
+    - `/C/FARTEST.C` → `/FARTEST.BIN` (2,075 B): `FARTEST: ALL 5 __FAR TESTS PASSED!` (MCB far byte/word/struct/32-bit access, near→far auto-promotion, direct far MCB file I/O).
+    - `/C/KEYB.C` → `/KEYB2.BIN` (**1,444 B**, 10 objects): verified near→far auto-promotion regression pass.
+    - **Self-Hosted `/C/AR.C` → `/AR2.BIN` (8,934 B)**: unmodified 600-line far-MCB `user/ar.c` compiled, assembled, and linked natively on Book8088, and the resulting `/AR2.BIN` inspected `/LIB/RT86.LIB` and created/verified `/SELF.LIB` on-target!
+
 - **CC.EXE x86 Codegen Tightening & ASM Peephole Pass (`user/cc.c`, `user/cc_x86.c`, `lib/hobbyos.h`, `lib/libos.asm`)**:
   - Moved `os_sound_sb_name()` out of `lib/hobbyos.h` into a dedicated `OS_SBNAME` member in `/LIB/LIBOS.LIB` (eliminating ~160 B of dead code and strings from every non-audio binary).
   - Switched `CC.EXE` to invoke `ASM.EXE` with converging `-O` branch optimization (shrinking in-range `jmp` to 2-byte `EB rel8`).

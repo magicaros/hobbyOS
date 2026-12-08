@@ -1,5 +1,5 @@
 #
-# 86Box v7.0 logfile, created 2026/12/08 16:58:39
+# 86Box v7.0 logfile, created 2026/12/08 18:43:38
 #
 # Emulator path: /usr/local/bin/
 # Global configuration file: /home/magicben/.local/share/86Box/86box_global.cfg
@@ -69,16 +69,19 @@ Line 2 appended via SYS_FILE_APPEND
   - PICS/ <DIR>
   - MODELS/ <DIR>
   - MUSIC/ <DIR>
-  - BOOT.SH (141 bytes)
+  - BOOT.SH (158 bytes)
   - KEYMAPS/ <DIR>
   - DOCS/ <DIR>
 [EXEC] /BIN/HELLO.BIN exited with code 0
-=== OPT TEST 3: P2BTEST.C ===
-CC: Compiled /C/P2BTEST.C -> /C/P2BTEST.ASM
-Assembled /C/P2BTEST.ASM -> /C/P2BTEST.O (HOBO .O, .text=956 .data=73 .bss=0 syms=123 rels=13)
-Linked 5 obj(s) -> /P2BTEST.BIN (BIN, 1133 bytes, .text=1060 .data=73 .bss=0)
-P2BTEST: ALL 6 PHASE 2B FEATURES PASSED!
-=== DONE ===
+=== MZ EXE ARGS TEST ===
+CC: Compiled /C/KEYB.C -> /C/KEYB.ASM
+Assembled /C/KEYB.ASM -> /C/KEYB.O (HOBO .O, .text=1105 .data=196 .bss=392 syms=122 rels=44)
+Linked 10 obj(s) -> /KEYB2.EXE (MZ EXE, .text=1283 .data=196 .bss=392 entry=0000:0000 mzrels=0)
+Keyboard layout set to FR (/KEYMAPS/FR.MAP)
+Active keyboard layout: FR
+Available layouts in /KEYMAPS: US.MAP FR.MAP BE.MAP
+Usage: keyb <us|fr|be|/path/to/file.map>
+=== MZ TEST DONE ===
 
 hobbyOS User-Space Shell (/BIN/SHELL.BIN). Type 'help' for commands.
 SYS:/> 

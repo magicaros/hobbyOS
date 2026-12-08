@@ -17,6 +17,26 @@ _start:
     cld
     mov ax, ss
     mov ds, ax
+
+    ; If launched as MZ .EXE (CS != SS), ES is PSP segment: copy args ES:0080 -> DS:FF00
+    mov bx, cs
+    cmp ax, bx
+    je .args_done
+    xor ch, ch
+    mov cl, [es:0x0080]
+    mov si, 0x0081
+    mov di, 0xFF00
+    jcxz .args_term
+.copy_args:
+    mov al, [es:si]
+    inc si
+    mov [di], al
+    inc di
+    loop .copy_args
+.args_term:
+    mov byte [di], 0
+.args_done:
+    mov ax, ss
     mov es, ax
 
     ; Zero .bss section (__bss_start .. __bss_end)

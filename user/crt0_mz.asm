@@ -69,5 +69,5 @@ section _BSS class=BSS
 
 section STACK class=STACK
 stack_bottom:
-    resb 4096
+    resb 8192
 stack_top:

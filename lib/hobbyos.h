@@ -9,9 +9,8 @@
 #define HOBBYOS_NATIVE_H
 
 /* Watcom-to-native compatibility shims */
-#define __far
 #define __inline
-#define MK_FP(seg, off) ((void *)(off))
+#define MK_FP(seg, off) ((void __far *)((uint32_t)(uint16_t)(seg) << 16 | (uint16_t)(off)))
 #define app_main main
 
 typedef unsigned char  uint8_t;
@@ -110,8 +109,8 @@ extern int      os_video_type(void);
 extern int      os_exec(const char *filename, const char *args);
 
 /* Keyboard Layouts */
-extern int os_keyb_set_map(const os_keymap_t *map);
-extern int os_keyb_get_name(char *name_buf);
+extern int os_keyb_set_map(const os_keymap_t __far *map);
+extern int os_keyb_get_name(char __far *name_buf);
 extern int os_keyb_state(uint8_t scancode);
 
 /* Memory & Far Segment Helpers */
@@ -129,12 +128,12 @@ extern void     far_copy_out(uint16_t dst_seg, uint16_t dst_off, const void *src
 /* Filesystem */
 extern int      os_file_delete(const char *path);
 extern long     os_file_size(const char *path);
-extern uint16_t os_file_read(const char *path, void *buf, uint16_t max_len);
-extern uint16_t os_file_write(const char *path, const void *buf, uint16_t len);
-extern uint16_t os_file_read_offset(const char *path, void *buf, uint16_t max_len, uint32_t offset);
-extern uint16_t os_file_write_offset(const char *path, const void *buf, uint16_t len, uint32_t offset);
-extern int      os_dir_entry(uint16_t index, os_dir_entry_t *entry);
-extern int      os_dir_entry_at(const char *path, uint16_t index, os_dir_entry_t *entry);
+extern uint16_t os_file_read(const char *path, void __far *buf, uint16_t max_len);
+extern uint16_t os_file_write(const char *path, const void __far *buf, uint16_t len);
+extern uint16_t os_file_read_offset(const char *path, void __far *buf, uint16_t max_len, uint32_t offset);
+extern uint16_t os_file_write_offset(const char *path, const void __far *buf, uint16_t len, uint32_t offset);
+extern int      os_dir_entry(uint16_t index, os_dir_entry_t __far *entry);
+extern int      os_dir_entry_at(const char *path, uint16_t index, os_dir_entry_t __far *entry);
 extern int      os_mkdir(const char *path);
 extern int      os_rmdir(const char *path);
 extern int      os_chdir(const char *path);

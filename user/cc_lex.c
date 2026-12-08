@@ -687,6 +687,7 @@ static uint8_t lookup_keyword(const char *s) {
     if (cc_strcmp(s, "static") == 0)   return TK_STATIC;
     if (cc_strcmp(s, "extern") == 0)   return TK_EXTERN;
     if (cc_strcmp(s, "const") == 0)    return TK_CONST;
+    if (cc_strcmp(s, "__far") == 0 || cc_strcmp(s, "far") == 0) return TK_FAR;
     if (cc_strcmp(s, "if") == 0)       return TK_IF;
     if (cc_strcmp(s, "else") == 0)     return TK_ELSE;
     if (cc_strcmp(s, "while") == 0)    return TK_WHILE;

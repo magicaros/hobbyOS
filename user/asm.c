@@ -253,7 +253,7 @@ static void lst_write_line(uint16_t line_no, const char *raw_line) {
 /* =========================================================================
  * Streaming Source Reader with %include Stack
  * ========================================================================= */
-#define SRC_BUF_SZ 1024
+#define SRC_BUF_SZ 2048
 
 typedef struct {
     char     path[ASM_PATH_MAX];
@@ -1218,11 +1218,34 @@ static int write_bin_output(const char *out_path) {
     return write_chunked(out_path, g_asm.buf_text, sz, &off, &started);
 }
 
+static uint8_t  s_obj_buf[1024];
+static uint16_t s_obj_pos;
+
+static int obj_buf_flush(const char *out_path, uint32_t *off, int *started) {
+    if (s_obj_pos == 0) return 1;
+    if (!write_chunked(out_path, (const uint8_t __far *)s_obj_buf, s_obj_pos, off, started)) return 0;
+    s_obj_pos = 0;
+    return 1;
+}
+
+static int obj_buf_write(const char *out_path, const uint8_t *src, uint16_t len, uint32_t *off, int *started) {
+    uint16_t i;
+    for (i = 0; i < len; i++) {
+        if (s_obj_pos >= 1024u) {
+            if (!obj_buf_flush(out_path, off, started)) return 0;
+        }
+        s_obj_buf[s_obj_pos++] = src[i];
+    }
+    return 1;
+}
+
 static int write_obj_output(const char *out_path) {
     hobo_header_t hdr;
     uint16_t i, exp_syms = 0, str_size = 0;
     uint32_t off = 0;
     int started = 0;
+
+    s_obj_pos = 0;
 
     /* Count exported symbols (non-EQU) and compute string table size */
     for (i = 0; i < g_asm.sym_count; i++) {
@@ -1264,7 +1287,7 @@ static int write_obj_output(const char *out_path) {
         if (!write_chunked(out_path, g_asm.buf_data, hdr.data_size, &off, &started)) return 0;
     }
 
-    /* 4. Symbol table */
+    /* 4. Symbol table (buffered) */
     {
         uint16_t cur_str = 0;
         for (i = 0; i < g_asm.sym_count; i++) {
@@ -1276,20 +1299,20 @@ static int write_obj_output(const char *out_path) {
             hs.section  = g_asm.syms[i].section;
             hs.flags    = g_asm.syms[i].flags;
             hs.reserved = 0;
-            if (!write_chunked(out_path, (const uint8_t __far *)&hs, (uint16_t)sizeof(hs), &off, &started)) return 0;
+            if (!obj_buf_write(out_path, (const uint8_t *)&hs, (uint16_t)sizeof(hs), &off, &started)) return 0;
             while (g_asm.syms[i].name[sl]) sl++;
             cur_str = (uint16_t)(cur_str + sl + 1u);
         }
     }
 
-    /* 5. Relocation table (remap internal sym_idx to exported obj_idx) */
+    /* 5. Relocation table (buffered) */
     for (i = 0; i < g_asm.rel_count; i++) {
         hobo_rel_t hr = g_asm.rels[i];
         hr.sym_idx = g_asm.syms[hr.sym_idx].obj_idx;
-        if (!write_chunked(out_path, (const uint8_t __far *)&hr, (uint16_t)sizeof(hr), &off, &started)) return 0;
+        if (!obj_buf_write(out_path, (const uint8_t *)&hr, (uint16_t)sizeof(hr), &off, &started)) return 0;
     }
 
-    /* 6. String table */
+    /* 6. String table (buffered) */
     for (i = 0; i < g_asm.sym_count; i++) {
         char sbuf[ASM_SYM_NAME_LEN];
         uint16_t sl = 0;
@@ -1299,10 +1322,10 @@ static int write_obj_output(const char *out_path) {
             sl++;
         }
         sbuf[sl++] = '\0';
-        if (!write_chunked(out_path, (const uint8_t __far *)sbuf, sl, &off, &started)) return 0;
+        if (!obj_buf_write(out_path, (const uint8_t *)sbuf, sl, &off, &started)) return 0;
     }
 
-    return 1;
+    return obj_buf_flush(out_path, &off, &started);
 }
 
 /* =========================================================================

@@ -50,6 +50,7 @@ enum {
     /* Keywords */
     TK_VOID, TK_CHAR, TK_SHORT, TK_INT, TK_LONG, TK_UNSIGNED, TK_SIGNED,
     TK_STRUCT, TK_UNION, TK_TYPEDEF, TK_ENUM, TK_STATIC, TK_EXTERN, TK_CONST,
+    TK_FAR,
     TK_IF, TK_ELSE, TK_WHILE, TK_DO, TK_FOR,
     TK_SWITCH, TK_CASE, TK_DEFAULT, TK_BREAK, TK_CONTINUE, TK_RETURN,
     TK_SIZEOF,
@@ -85,7 +86,7 @@ typedef struct {
     uint8_t  base;        /* TY_* */
     uint8_t  ptr_depth;   /* 0 = value, 1 = T*, 2 = T**, ... */
     uint8_t  is_func_ptr; /* 1 if function pointer returning (base, ptr_depth) */
-    uint8_t  pad;
+    uint8_t  is_far;      /* 1 if top-level pointer is 32-bit seg:off __far pointer */
     int16_t  struct_id;   /* >= 0 if base == TY_STRUCT */
     uint16_t array_len;   /* > 0 if 1D/2D array (outer dimension) */
     uint16_t array_len2;  /* > 0 if 2D array (inner dimension) */
@@ -124,7 +125,9 @@ typedef struct {
     uint8_t   is_static;
     uint8_t   is_extern;
     uint8_t   is_defined;
-    int16_t   enum_val;   /* value if kind == SYM_ENUM */
+    int16_t   enum_val;        /* value if kind == SYM_ENUM */
+    uint16_t  far_param_mask;  /* bit k = 1 if param k of SYM_FUNC is __far * */
+    uint16_t  long_param_mask; /* bit k = 1 if param k of SYM_FUNC is 32-bit long */
 } cc_gsym_t;
 
 typedef struct {
@@ -184,7 +187,19 @@ enum {
     IR_CALL32,       /* call _gsym[arg], clean arg2*2 bytes, push DX then AX */
     IR_CALL_IND,     /* pop bx; call bx; clean arg2*2 bytes; push AX */
     IR_CALL_IND32,   /* pop bx; call bx; clean arg2*2 bytes; push DX then AX */
-    IR_RET32         /* pop AX, pop DX, jmp epilogue */
+    IR_RET32,        /* pop AX, pop DX, jmp epilogue */
+
+    /* Far pointer (32-bit seg:off) IR opcodes (stack: [sp]=off, [sp+2]=seg) */
+    IR_NEAR_TO_FAR,  /* pop off; push ds; push off */
+    IR_FLOAD8,       /* pop off, pop es; push sext(byte [es:off]) */
+    IR_FLOADU8,      /* pop off, pop es; push zext(byte [es:off]) */
+    IR_FLOAD16,      /* pop off, pop es; push word [es:off] */
+    IR_FLOAD32,      /* pop off, pop es; push word [es:off+2], word [es:off] */
+    IR_FSTORE8,      /* pop val, pop off, pop es; mov [es:off], al; push val */
+    IR_FSTORE16,     /* pop val, pop off, pop es; mov [es:off], ax; push val */
+    IR_FSTORE32,     /* pop lo, pop hi, pop off, pop es; store 32-bit; push hi, lo */
+    IR_FADD_OFF,     /* pop delta16, pop off, pop seg; push seg; push (off + delta16) */
+    IR_FSUB_OFF      /* pop delta16, pop off, pop seg; push seg; push (off - delta16) */
 };
 
 typedef struct {
