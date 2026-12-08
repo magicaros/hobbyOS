@@ -9,7 +9,7 @@
   - **On-Target Book8088 Verification & Self-Hosting Milestone**:
     - `/C/FARTEST.C` → `/FARTEST.BIN` (2,075 B): `FARTEST: ALL 5 __FAR TESTS PASSED!` (MCB far byte/word/struct/32-bit access, near→far auto-promotion, direct far MCB file I/O).
     - `/C/KEYB.C` → `/KEYB2.BIN` (**1,444 B**, 10 objects): verified near→far auto-promotion regression pass.
-    - **Self-Hosted `/C/AR.C` → `/AR2.BIN` (8,934 B)**: unmodified 600-line far-MCB `user/ar.c` compiled, assembled, and linked natively on Book8088, and the resulting `/AR2.BIN` inspected `/LIB/RT86.LIB` and created/verified `/SELF.LIB` on-target!
+    - **Self-Hosted `/C/AR.C` → `/AR2.BIN` (8,934 B) & `/C/LD.C` → `/LD2.EXE` (21,710 B)**: unmodified far-MCB `user/ar.c` and 1,304-line `user/ld.c` compile, assemble, and link cleanly with `CC.EXE` + `ASM.EXE` + `LD.EXE`. Raised `ASM_MAX_SYMS` to `1280` (`ASM_MAX_RELS` to `1536`, `ASM_SYM_NAME_LEN` to `40`), stripped unreferenced local labels from HOBO `.O` exports in `ASM.EXE`, raised `LD_TEXT_MAX` to 60 KB (`LD_MAX_RELS` to `3072`), bundled `/C/LD.C` on disk, and verified self-hosted `/LD2.EXE` natively on Book8088 linking `/HELLO.O` + `/LIB/LIBOS.LIB` into working `/H_BIN.BIN` and `/H_EXE.EXE`.
 
 - **CC.EXE x86 Codegen Tightening & ASM Peephole Pass (`user/cc.c`, `user/cc_x86.c`, `lib/hobbyos.h`, `lib/libos.asm`)**:
   - Moved `os_sound_sb_name()` out of `lib/hobbyos.h` into a dedicated `OS_SBNAME` member in `/LIB/LIBOS.LIB` (eliminating ~160 B of dead code and strings from every non-audio binary).

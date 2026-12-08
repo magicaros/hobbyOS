@@ -26,13 +26,13 @@
 #define LD_MAX_LIB_MEMBERS 128
 #define LD_MAX_SYMS        1024
 #define LD_SYM_REF         0x80 /* internal flag: symbol referenced by a relocation */
-#define LD_MAX_RELS      2048
-#define LD_MAX_MZRELS    512
-#define LD_SYM_NAME_LEN  ASM_SYM_NAME_LEN  /* 48 */
-#define LD_PATH_MAX      64
+#define LD_MAX_RELS        3072
+#define LD_MAX_MZRELS      512
+#define LD_SYM_NAME_LEN    ASM_SYM_NAME_LEN  /* 40 */
+#define LD_PATH_MAX        64
 
-#define LD_TEXT_MAX      49152u            /* 48 KB combined .text */
-#define LD_DATA_MAX      32768u            /* 32 KB combined .data */
+#define LD_TEXT_MAX        61440u            /* 60 KB combined .text */
+#define LD_DATA_MAX        32768u            /* 32 KB combined .data */
 #define LD_DEFAULT_STACK 4096u
 
 /* MS-DOS MZ Executable Header (28 bytes) */

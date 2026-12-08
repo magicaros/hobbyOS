@@ -1,5 +1,5 @@
 #
-# 86Box v7.0 logfile, created 2026/12/08 18:43:38
+# 86Box v7.0 logfile, created 2026/12/08 19:24:28
 #
 # Emulator path: /usr/local/bin/
 # Global configuration file: /home/magicben/.local/share/86Box/86box_global.cfg
@@ -69,19 +69,22 @@ Line 2 appended via SYS_FILE_APPEND
   - PICS/ <DIR>
   - MODELS/ <DIR>
   - MUSIC/ <DIR>
-  - BOOT.SH (158 bytes)
+  - BOOT.SH (323 bytes)
   - KEYMAPS/ <DIR>
+  - LD2.EXE (21710 bytes)
   - DOCS/ <DIR>
 [EXEC] /BIN/HELLO.BIN exited with code 0
-=== MZ EXE ARGS TEST ===
-CC: Compiled /C/KEYB.C -> /C/KEYB.ASM
-Assembled /C/KEYB.ASM -> /C/KEYB.O (HOBO .O, .text=1105 .data=196 .bss=392 syms=122 rels=44)
-Linked 10 obj(s) -> /KEYB2.EXE (MZ EXE, .text=1283 .data=196 .bss=392 entry=0000:0000 mzrels=0)
-Keyboard layout set to FR (/KEYMAPS/FR.MAP)
-Active keyboard layout: FR
-Available layouts in /KEYMAPS: US.MAP FR.MAP BE.MAP
-Usage: keyb <us|fr|be|/path/to/file.map>
-=== MZ TEST DONE ===
+=== LD2.EXE ON-TARGET TEST ===
+CC: Compiled /C/HELLO.C -> /C/HELLO.ASM
+Assembled /C/HELLO.ASM -> /HELLO.O (HOBO .O, .text=48 .data=68 .bss=0 syms=62 rels=8)
+Linked 5 obj(s) -> /H_BIN.BIN (BIN, 231 bytes, .text=163 .data=68 .bss=0)
+Hello from native hobbyOS C (CC.EXE)!
+Free conventional RAM: 486 KB
+Linked 5 obj(s) -> /H_EXE.EXE (MZ EXE, .text=163 .data=68 .bss=0 entry=0000:0000 mzrels=0)
+Hello from native hobbyOS C (CC.EXE)!
+Free conventional RAM: 486 KB
+=== LD2 TEST DONE ===
 
 hobbyOS User-Space Shell (/BIN/SHELL.BIN). Type 'help' for commands.
+SYS:/> 
 SYS:/> 

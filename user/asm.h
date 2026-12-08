@@ -108,8 +108,8 @@ typedef struct {
 #define ASM_FMT_BIN       0
 #define ASM_FMT_OBJ       1
 
-#define ASM_MAX_SYMS          768
-#define ASM_MAX_RELS          1024
+#define ASM_MAX_SYMS          1280
+#define ASM_MAX_RELS          1536
 #define ASM_MAX_MACROS        192
 #define ASM_MAX_MLMACROS      64
 #define ASM_MLMACRO_POOL      8192u
@@ -118,7 +118,7 @@ typedef struct {
 #define ASM_MLMACRO_ARG_LEN   64
 #define ASM_MAX_COND_DEPTH    16
 #define ASM_MAX_INCLUDES      6
-#define ASM_SYM_NAME_LEN      48
+#define ASM_SYM_NAME_LEN      40
 #define ASM_MACRO_NAME        24
 #define ASM_MACRO_VAL         64
 #define ASM_LINE_MAX          256

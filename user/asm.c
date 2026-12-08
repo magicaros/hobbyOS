@@ -1247,14 +1247,28 @@ static int write_obj_output(const char *out_path) {
 
     s_obj_pos = 0;
 
-    /* Count exported symbols (non-EQU) and compute string table size */
+    /* Mark symbols needed in .O: all GLOBAL symbols + any symbol referenced by a relocation */
     for (i = 0; i < g_asm.sym_count; i++) {
-        if (g_asm.syms[i].is_equ) continue;
-        g_asm.syms[i].obj_idx = exp_syms++;
-        {
-            uint16_t sl = 0;
-            while (g_asm.syms[i].name[sl]) sl++;
-            str_size = (uint16_t)(str_size + sl + 1u);
+        g_asm.syms[i].obj_idx = 0xFFFFu;
+    }
+    for (i = 0; i < g_asm.rel_count; i++) {
+        uint16_t sidx = g_asm.rels[i].sym_idx;
+        if (sidx < g_asm.sym_count) g_asm.syms[sidx].obj_idx = 1;
+    }
+
+    /* Count exported symbols (non-EQU, and either GLOBAL or reloc-referenced) */
+    for (i = 0; i < g_asm.sym_count; i++) {
+        if (g_asm.syms[i].is_equ) {
+            g_asm.syms[i].obj_idx = 0xFFFFu;
+            continue;
+        }
+        if ((g_asm.syms[i].flags & HOBO_SYM_GLOBAL) || g_asm.syms[i].obj_idx != 0xFFFFu) {
+            g_asm.syms[i].obj_idx = exp_syms++;
+            {
+                uint16_t sl = 0;
+                while (g_asm.syms[i].name[sl]) sl++;
+                str_size = (uint16_t)(str_size + sl + 1u);
+            }
         }
     }
 
@@ -1293,7 +1307,7 @@ static int write_obj_output(const char *out_path) {
         for (i = 0; i < g_asm.sym_count; i++) {
             hobo_sym_t hs;
             uint16_t sl = 0;
-            if (g_asm.syms[i].is_equ) continue;
+            if (g_asm.syms[i].obj_idx == 0xFFFFu) continue;
             hs.name_off = cur_str;
             hs.value    = g_asm.syms[i].value;
             hs.section  = g_asm.syms[i].section;
@@ -1316,7 +1330,7 @@ static int write_obj_output(const char *out_path) {
     for (i = 0; i < g_asm.sym_count; i++) {
         char sbuf[ASM_SYM_NAME_LEN];
         uint16_t sl = 0;
-        if (g_asm.syms[i].is_equ) continue;
+        if (g_asm.syms[i].obj_idx == 0xFFFFu) continue;
         while (g_asm.syms[i].name[sl] && sl < ASM_SYM_NAME_LEN - 1) {
             sbuf[sl] = g_asm.syms[i].name[sl];
             sl++;
