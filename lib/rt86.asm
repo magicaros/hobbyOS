@@ -1,31 +1,19 @@
 ; Copyright (C) 2026 Benoit Colson
 ; SPDX-License-Identifier: GPL-3.0-or-later
 ;
-; hobbyOS Native 8086 32-bit Integer Runtime Library (RT86.O) for CC.EXE.
+; hobbyOS Native 8086 32-bit Integer Runtime Library (RT86.LIB) for CC.EXE.
 ; Pure Intel 8086/8088 (no 186+/386+ instructions).
+; Split into per-unit archive members via '; === MEMBER: <name> ==='.
 ; Register ABI for helpers:
 ;   LHS in DX:AX (high:low), RHS in CX:BX (high:low) -> Result in DX:AX
 ;   Shifts: value in DX:AX, count in CL -> Result in DX:AX
 ;   Preserves BP, SI, DI.
 
-[BITS 16]
-CPU 8086
-
+; === MEMBER: L32_MUL ===
 global __l32_mul
-global __l32_udiv
-global __l32_umod
-global __l32_div
-global __l32_mod
-global __l32_shl
-global __l32_shr
-global __l32_ushr
-
 section .text
-
-; ---------------------------------------------------------------------------
 ; __l32_mul: DX:AX = DX:AX * CX:BX (low 32 bits of product)
 ; (ah*2^16 + al) * (bh*2^16 + bl) mod 2^32 = al*bl + ((al*bh + ah*bl) << 16)
-; ---------------------------------------------------------------------------
 __l32_mul:
     push si
     push di
@@ -50,12 +38,15 @@ __l32_mul:
     pop si
     ret
 
-; ---------------------------------------------------------------------------
+; === MEMBER: L32_UDIV ===
+global __udiv32_core
+global __l32_udiv
+global __l32_umod
+section .text
 ; Internal unsigned 32/32 restoring division:
 ;   Input:  DX:AX = dividend, CX:BX = divisor
 ;   Output: DX:AX = quotient, CX:BX = remainder
-; ---------------------------------------------------------------------------
-_udiv32_core:
+__udiv32_core:
     push si
     push di
     push bp
@@ -69,7 +60,6 @@ _udiv32_core:
     xor cx, cx
     jmp .done
 .nz:
-    ; Use stack frame: [bp-2]=div_lo, [bp-4]=div_hi, [bp-6]=rem_lo, [bp-8]=rem_hi
     mov bp, sp
     push bx             ; [bp-2] divisor lo
     push cx             ; [bp-4] divisor hi
@@ -77,12 +67,10 @@ _udiv32_core:
     xor di, di          ; rem hi = 0
     mov cx, 32
 .loop:
-    ; Shift (rem_hi:rem_lo : dividend_hi:dividend_lo) left by 1
     shl ax, 1
     rcl dx, 1
     rcl si, 1
     rcl di, 1
-    ; Compare rem (DI:SI) >= divisor ([bp-4]:[bp-2])
     cmp di, [bp - 4]
     jb  .no_sub
     ja  .do_sub
@@ -105,24 +93,27 @@ _udiv32_core:
 
 ; Unsigned 32-bit divide: DX:AX = DX:AX / CX:BX
 __l32_udiv:
-    call _udiv32_core
+    call __udiv32_core
     ret
 
 ; Unsigned 32-bit modulo: DX:AX = DX:AX % CX:BX
 __l32_umod:
-    call _udiv32_core
+    call __udiv32_core
     mov ax, bx
     mov dx, cx
     ret
 
-; Negate DX:AX in place
+; === MEMBER: L32_SDIV ===
+extern __udiv32_core
+global __l32_div
+global __l32_mod
+section .text
 _neg_dxax:
     neg dx
     neg ax
     sbb dx, 0
     ret
 
-; Negate CX:BX in place
 _neg_cxbx:
     neg cx
     neg bx
@@ -143,7 +134,7 @@ __l32_div:
     call _neg_cxbx
     xor si, 1
 .d_pos2:
-    call _udiv32_core
+    call __udiv32_core
     test si, si
     jz .d_done
     call _neg_dxax
@@ -164,7 +155,7 @@ __l32_mod:
     jns .m_pos2
     call _neg_cxbx
 .m_pos2:
-    call _udiv32_core
+    call __udiv32_core
     mov ax, bx
     mov dx, cx
     test si, si
@@ -174,9 +165,9 @@ __l32_mod:
     pop si
     ret
 
-; ---------------------------------------------------------------------------
-; 32-bit shifts: DX:AX shifted by CL (0..31)
-; ---------------------------------------------------------------------------
+; === MEMBER: L32_SHL ===
+global __l32_shl
+section .text
 __l32_shl:
     and cl, 31
     jz .shl_done
@@ -188,6 +179,9 @@ __l32_shl:
 .shl_done:
     ret
 
+; === MEMBER: L32_SHR ===
+global __l32_shr
+section .text
 __l32_shr:
     and cl, 31
     jz .shr_done
@@ -199,6 +193,9 @@ __l32_shr:
 .shr_done:
     ret
 
+; === MEMBER: L32_USHR ===
+global __l32_ushr
+section .text
 __l32_ushr:
     and cl, 31
     jz .ushr_done

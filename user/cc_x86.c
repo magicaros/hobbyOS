@@ -56,6 +56,17 @@ static void emit_bp_ref(int16_t off) {
     }
 }
 
+static void emit_add_sp(uint16_t bytes) {
+    if (bytes == 0) return;
+    if (bytes == 2u) {
+        asm_out_puts("    pop cx\n");
+    } else if (bytes == 4u) {
+        asm_out_puts("    pop cx\n    pop cx\n");
+    } else {
+        asm_out_puts("    add sp, "); asm_out_uint(bytes); asm_out_putc('\n');
+    }
+}
+
 /* Return jump mnemonic for 16-bit comparison op (invert=1 for JZ, invert=0 for JNZ) */
 static const char *cmp16_jcc(uint8_t op, int invert) {
     switch (op) {
@@ -211,12 +222,104 @@ void cc_x86_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes)
             continue;
         }
 
+        /* Peephole K: Short-circuit && / || bool materialization directly followed by JZ/JNZ */
+        if (ins.op == IR_CONST && (ins.arg == 0 || ins.arg == 1) && rem >= 6u &&
+            g_cc.ir[i+1].op == IR_JMP &&
+            g_cc.ir[i+2].op == IR_LABEL &&
+            g_cc.ir[i+3].op == IR_CONST && g_cc.ir[i+3].arg == (ins.arg ^ 1) &&
+            g_cc.ir[i+4].op == IR_LABEL && g_cc.ir[i+4].arg == g_cc.ir[i+1].arg &&
+            (g_cc.ir[i+5].op == IR_JZ || g_cc.ir[i+5].op == IR_JNZ)) {
+            int fall_jumps = (g_cc.ir[i+5].op == IR_JZ) ? (ins.arg == 0) : (ins.arg == 1);
+            uint16_t mid_lbl = (uint16_t)g_cc.ir[i+2].arg;
+            uint16_t end_lbl = (uint16_t)g_cc.ir[i+4].arg;
+            uint16_t tgt_lbl = (uint16_t)g_cc.ir[i+5].arg;
+            if (fall_jumps) {
+                /* Fallthrough jumps to tgt_lbl; mid_lbl falls through to next stmt */
+                asm_out_puts("    jmp .L"); asm_out_uint(tgt_lbl); asm_out_putc('\n');
+                asm_out_puts(".L"); asm_out_uint(mid_lbl); asm_out_puts(":\n");
+                asm_out_puts(".L"); asm_out_uint(end_lbl); asm_out_puts(":\n");
+            } else {
+                /* Fallthrough skips over mid_lbl; mid_lbl jumps to tgt_lbl */
+                asm_out_puts("    jmp .L"); asm_out_uint(end_lbl); asm_out_putc('\n');
+                asm_out_puts(".L"); asm_out_uint(mid_lbl); asm_out_puts(":\n");
+                asm_out_puts("    jmp .L"); asm_out_uint(tgt_lbl); asm_out_putc('\n');
+                asm_out_puts(".L"); asm_out_uint(end_lbl); asm_out_puts(":\n");
+            }
+            i = (uint16_t)(i + 5u);
+            continue;
+        }
+
+        /* Peephole L: Local pointer indexing ptr[idx] (6 ops -> 4-5 instrs!) */
+        if (ins.op == IR_ADDR_LOCAL && rem >= 6u &&
+            g_cc.ir[i+1].op == IR_LOAD16 &&
+            g_cc.ir[i+2].op == IR_ADDR_LOCAL && g_cc.ir[i+3].op == IR_LOAD16 &&
+            g_cc.ir[i+4].op == IR_ADD &&
+            (g_cc.ir[i+5].op == IR_LOAD8 || g_cc.ir[i+5].op == IR_LOADU8 || g_cc.ir[i+5].op == IR_LOAD16)) {
+            uint8_t lop = g_cc.ir[i+5].op;
+            asm_out_puts("    mov bx, "); emit_bp_ref(ins.arg); asm_out_putc('\n');
+            asm_out_puts("    add bx, "); emit_bp_ref(g_cc.ir[i+2].arg); asm_out_putc('\n');
+            asm_out_puts(lop == IR_LOAD16 ? "    mov ax, [bx]\n" : "    mov al, [bx]\n");
+            if (lop == IR_LOAD8)       asm_out_puts("    cbw\n");
+            else if (lop == IR_LOADU8) asm_out_puts("    xor ah, ah\n");
+            asm_out_puts("    push ax\n");
+            i = (uint16_t)(i + 5u);
+            continue;
+        }
+
+        /* Peephole M: Local struct/array offset folding: ADDR_LOCAL(off) + CONST(k) + ADD [+ LOAD] */
+        if (ins.op == IR_ADDR_LOCAL && rem >= 3u &&
+            g_cc.ir[i+1].op == IR_CONST && g_cc.ir[i+2].op == IR_ADD) {
+            int16_t folded = (int16_t)(ins.arg + g_cc.ir[i+1].arg);
+            if (rem >= 4u && (g_cc.ir[i+3].op == IR_LOAD16 || g_cc.ir[i+3].op == IR_LOAD8 || g_cc.ir[i+3].op == IR_LOADU8)) {
+                uint8_t lop = g_cc.ir[i+3].op;
+                asm_out_puts(lop == IR_LOAD16 ? "    mov ax, " : "    mov al, ");
+                emit_bp_ref(folded); asm_out_putc('\n');
+                if (lop == IR_LOAD8)       asm_out_puts("    cbw\n");
+                else if (lop == IR_LOADU8) asm_out_puts("    xor ah, ah\n");
+                asm_out_puts("    push ax\n");
+                i = (uint16_t)(i + 3u);
+                continue;
+            }
+            asm_out_puts("    lea ax, "); emit_bp_ref(folded); asm_out_puts("\n    push ax\n");
+            i = (uint16_t)(i + 2u);
+            continue;
+        }
+
+        /* Peephole N: Local pointer dereference *p (3 ops -> 3-4 instrs!) */
+        if (ins.op == IR_ADDR_LOCAL && rem >= 3u &&
+            g_cc.ir[i+1].op == IR_LOAD16 &&
+            (g_cc.ir[i+2].op == IR_LOAD8 || g_cc.ir[i+2].op == IR_LOADU8 || g_cc.ir[i+2].op == IR_LOAD16)) {
+            uint8_t lop = g_cc.ir[i+2].op;
+            asm_out_puts("    mov bx, "); emit_bp_ref(ins.arg); asm_out_putc('\n');
+            asm_out_puts(lop == IR_LOAD16 ? "    mov ax, [bx]\n" : "    mov al, [bx]\n");
+            if (lop == IR_LOAD8)       asm_out_puts("    cbw\n");
+            else if (lop == IR_LOADU8) asm_out_puts("    xor ah, ah\n");
+            asm_out_puts("    push ax\n");
+            i = (uint16_t)(i + 2u);
+            continue;
+        }
+
+        /* Peephole O: IR_LNOT + IR_JZ/IR_JNZ (2 ops -> 3 instrs!) */
+        if (ins.op == IR_LNOT && rem >= 2u &&
+            (g_cc.ir[i+1].op == IR_JZ || g_cc.ir[i+1].op == IR_JNZ)) {
+            asm_out_puts("    pop ax\n    test ax, ax\n");
+            asm_out_puts(g_cc.ir[i+1].op == IR_JZ ? "    jnz .L" : "    jz .L");
+            asm_out_uint((uint16_t)g_cc.ir[i+1].arg); asm_out_putc('\n');
+            i++;
+            continue;
+        }
+
         /* Peephole I: IR_CONST + cmp16 + JZ/JNZ (3 ops -> 3 instrs!) */
         if (ins.op == IR_CONST && rem >= 3u &&
             is_cmp16(g_cc.ir[i+1].op) &&
             (g_cc.ir[i+2].op == IR_JZ || g_cc.ir[i+2].op == IR_JNZ)) {
-            const char *jcc = cmp16_jcc(g_cc.ir[i+1].op, g_cc.ir[i+2].op == IR_JZ);
-            asm_out_puts("    pop ax\n    cmp ax, "); asm_out_int(ins.arg); asm_out_putc('\n');
+            uint8_t cop = g_cc.ir[i+1].op;
+            const char *jcc = cmp16_jcc(cop, g_cc.ir[i+2].op == IR_JZ);
+            if (ins.arg == 0 && cop >= IR_EQ && cop <= IR_GE) {
+                asm_out_puts("    pop ax\n    test ax, ax\n");
+            } else {
+                asm_out_puts("    pop ax\n    cmp ax, "); asm_out_int(ins.arg); asm_out_putc('\n');
+            }
             asm_out_puts("    "); asm_out_puts(jcc); asm_out_puts(" .L");
             asm_out_uint((uint16_t)g_cc.ir[i+2].arg); asm_out_putc('\n');
             i = (uint16_t)(i + 2u);
@@ -247,18 +350,39 @@ void cc_x86_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes)
                 continue;
             }
         }
-        /* Peephole 2: IR_CONST + IR_ADD/IR_SUB */
+        /* Peephole 2: IR_CONST + IR_ADD/IR_SUB/IR_AND/IR_OR/IR_XOR/shifts */
         if (ins.op == IR_CONST && rem >= 2u) {
             uint8_t nop = g_cc.ir[i + 1u].op;
             if (nop == IR_ADD || nop == IR_SUB) {
                 asm_out_puts("    pop ax\n    ");
                 if (ins.arg == 1) {
                     asm_out_puts(nop == IR_ADD ? "inc ax\n    push ax\n" : "dec ax\n    push ax\n");
+                } else if (ins.arg == 0) {
+                    asm_out_puts("push ax\n");
                 } else {
                     asm_out_puts(nop == IR_ADD ? "add ax, " : "sub ax, ");
                     asm_out_int(ins.arg);
                     asm_out_puts("\n    push ax\n");
                 }
+                i++;
+                continue;
+            }
+            if (nop == IR_AND || nop == IR_OR || nop == IR_XOR) {
+                asm_out_puts("    pop ax\n    ");
+                asm_out_puts(nop == IR_AND ? "and ax, " : (nop == IR_OR ? "or ax, " : "xor ax, "));
+                asm_out_int(ins.arg);
+                asm_out_puts("\n    push ax\n");
+                i++;
+                continue;
+            }
+            if ((nop == IR_SHL || nop == IR_SHR || nop == IR_USHR) &&
+                ins.arg >= 1 && ins.arg <= 3) {
+                int k;
+                const char *mn = (nop == IR_SHL) ? "    shl ax, 1\n" :
+                                 (nop == IR_SHR) ? "    sar ax, 1\n" : "    shr ax, 1\n";
+                asm_out_puts("    pop ax\n");
+                for (k = 0; k < ins.arg; k++) asm_out_puts(mn);
+                asm_out_puts("    push ax\n");
                 i++;
                 continue;
             }
@@ -277,9 +401,7 @@ void cc_x86_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes)
             asm_out_puts("    call _");
             asm_out_putsf(g_cc.gsyms[ins.arg].name);
             asm_out_putc('\n');
-            if (ins.arg2 > 0) {
-                asm_out_puts("    add sp, "); asm_out_uint((uint16_t)(ins.arg2 * 2u)); asm_out_putc('\n');
-            }
+            emit_add_sp((uint16_t)(ins.arg2 * 2u));
             i++;
             continue;
         }
@@ -341,7 +463,7 @@ void cc_x86_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes)
                 break;
 
             case IR_POP:
-                asm_out_puts("    add sp, 2\n");
+                asm_out_puts("    pop cx\n");
                 break;
 
             case IR_ADD:
@@ -453,9 +575,7 @@ void cc_x86_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes)
                 asm_out_puts("    call _");
                 asm_out_putsf(g_cc.gsyms[ins.arg].name);
                 asm_out_putc('\n');
-                if (ins.arg2 > 0) {
-                    asm_out_puts("    add sp, "); asm_out_uint((uint16_t)(ins.arg2 * 2u)); asm_out_putc('\n');
-                }
+                emit_add_sp((uint16_t)(ins.arg2 * 2u));
                 asm_out_puts("    push ax\n");
                 break;
 
@@ -488,7 +608,7 @@ void cc_x86_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes)
                 break;
 
             case IR_POP32:
-                asm_out_puts("    add sp, 4\n");
+                asm_out_puts("    pop cx\n    pop cx\n");
                 break;
 
             case IR_SEXT16_32:
@@ -500,7 +620,7 @@ void cc_x86_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes)
                 break;
 
             case IR_TRUNC32_16:
-                asm_out_puts("    pop ax\n    add sp, 2\n    push ax\n");
+                asm_out_puts("    pop ax\n    pop cx\n    push ax\n");
                 break;
 
             case IR_ADD32:
@@ -613,25 +733,19 @@ void cc_x86_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes)
                 asm_out_puts("    call _");
                 asm_out_putsf(g_cc.gsyms[ins.arg].name);
                 asm_out_putc('\n');
-                if (ins.arg2 > 0) {
-                    asm_out_puts("    add sp, "); asm_out_uint((uint16_t)(ins.arg2 * 2u)); asm_out_putc('\n');
-                }
+                emit_add_sp((uint16_t)(ins.arg2 * 2u));
                 asm_out_puts("    push dx\n    push ax\n");
                 break;
 
             case IR_CALL_IND:
                 asm_out_puts("    pop bx\n    call bx\n");
-                if (ins.arg2 > 0) {
-                    asm_out_puts("    add sp, "); asm_out_uint((uint16_t)(ins.arg2 * 2u)); asm_out_putc('\n');
-                }
+                emit_add_sp((uint16_t)(ins.arg2 * 2u));
                 asm_out_puts("    push ax\n");
                 break;
 
             case IR_CALL_IND32:
                 asm_out_puts("    pop bx\n    call bx\n");
-                if (ins.arg2 > 0) {
-                    asm_out_puts("    add sp, "); asm_out_uint((uint16_t)(ins.arg2 * 2u)); asm_out_putc('\n');
-                }
+                emit_add_sp((uint16_t)(ins.arg2 * 2u));
                 asm_out_puts("    push dx\n    push ax\n");
                 break;
 
@@ -642,7 +756,9 @@ void cc_x86_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes)
     }
 
     asm_out_puts(".epilogue:\n");
-    asm_out_puts("    mov sp, bp\n");
+    if (local_bytes > 0) {
+        asm_out_puts("    mov sp, bp\n");
+    }
     asm_out_puts("    pop bp\n");
     asm_out_puts("    ret\n\n");
 }

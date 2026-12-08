@@ -67,6 +67,39 @@ typedef struct {
     uint8_t  type;          /* HOBO_REL_* */
     int16_t  addend;        /* signed addend */
 } hobo_rel_t;
+
+/* =========================================================================
+ * HLIB v1 Static Library Archive Format (.LIB)
+ * ========================================================================= */
+#define HLIB_MAGIC_0   'H'
+#define HLIB_MAGIC_1   'L'
+#define HLIB_MAGIC_2   'I'
+#define HLIB_MAGIC_3   'B'
+#define HLIB_VERSION   1
+#define HLIB_NAME_LEN  16
+
+typedef struct {
+    char     magic[4];      /* "HLIB" */
+    uint16_t version;       /* 1 */
+    uint16_t flags;         /* 0 */
+    uint16_t member_count;  /* number of hlib_member_t entries */
+    uint16_t sym_count;     /* number of hlib_sym_t entries */
+    uint32_t dir_off;       /* file offset of hlib_member_t[member_count] */
+    uint32_t sym_off;       /* file offset of hlib_sym_t[sym_count] */
+    uint16_t strtab_size;   /* byte size of symbol string table after sym table */
+    uint16_t reserved;
+} hlib_header_t;
+
+typedef struct {
+    char     name[HLIB_NAME_LEN]; /* null-terminated member name */
+    uint32_t offset;              /* file offset of raw HOBO v1 .O blob */
+    uint32_t size;                /* byte size of HOBO v1 .O blob */
+} hlib_member_t;
+
+typedef struct {
+    uint16_t name_off;      /* offset into archive symbol string table */
+    uint16_t member_idx;    /* index into hlib_member_t[] */
+} hlib_sym_t;
 #pragma pack(pop)
 
 /* =========================================================================

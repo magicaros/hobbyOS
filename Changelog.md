@@ -1,8 +1,22 @@
 # Changelog
 
-## Revision 1.0.5 (2026-12-05)
+## Revision 1.0.5 (2026-12-08)
 
-- **Native 8086 C Compiler Phase 1, 2a & 2b (`/BIN/CC.EXE`, `user/cc.h`, `user/cc.c`, `user/cc_lex.c`, `user/cc_parse.c`, `user/cc_x86.c`, `/INC/HOBBYOS.H`, `/LIB/CRT0.O`, `/LIB/LIBOS.O`, `/LIB/RT86.O`, `/C/*`)**:
+- **CC.EXE x86 Codegen Tightening & ASM Peephole Pass (`user/cc.c`, `user/cc_x86.c`, `lib/hobbyos.h`, `lib/libos.asm`)**:
+  - Moved `os_sound_sb_name()` out of `lib/hobbyos.h` into a dedicated `OS_SBNAME` member in `/LIB/LIBOS.LIB` (eliminating ~160 B of dead code and strings from every non-audio binary).
+  - Switched `CC.EXE` to invoke `ASM.EXE` with converging `-O` branch optimization (shrinking in-range `jmp` to 2-byte `EB rel8`).
+  - Added a 1-line ASM output peephole filter in `user/cc.c` canceling redundant `push ax / pop ax`, `push ax / add sp, 2`, `add/sub ax, 0`, `jmp .L` directly before `.L:` / `.epilogue:`, and converting `push ax / pop bx|cx` to `mov bx|cx, ax`.
+  - Added high-impact IR peepholes in `user/cc_x86.c`: short-circuit `&&`/`||` branch threading (`IR_CONST+JMP+LABEL+CONST+LABEL+JZ/JNZ`), local pointer indexing (`ptr[idx]` via `mov bx, [bp+p]; add bx, [bp+idx]`), local struct/array offset folding (`IR_ADDR_LOCAL+CONST+ADD[+LOAD]`), local pointer dereference (`*p`), `IR_LNOT+JZ/JNZ`, constant bitwise/shift ops (`and`/`or`/`xor`/`shl`/`sar`/`shr`), `test ax, ax` for zero comparisons, 1-byte `pop cx` stack cleanup for 2/4-byte call args & `IR_POP`, and omitting `mov sp, bp` when `local_bytes == 0`.
+  - **Measured Size Gains (Native `CC.EXE` + `ASM.EXE` + `LD.EXE` vs Open Watcom `-os`)**: `/C/HELLO.C` **1,374 B → 196 B** (48 B user `.text`), `vidsync.c` **2,185 B → 671 B** (vs Watcom 594 B), `/C/KEYB.C` **3,227 B → 1,480 B** (vs Watcom 880 B), `volume.c` **4,759 B → 3,003 B** (vs Watcom 2,272 B), `tree.c` **4,504 B → 2,399 B**, `more.c` **4,246 B → 2,299 B**, and `/C/P2BTEST.C` **2,801 B → 1,133 B**. Verified `HELLO.C`, `KEYB.C`, and `P2BTEST.C` compiling and passing natively on headless 86Box Book8088.
+
+- **Static Library Archives (`HLIB` v1), Native Archiver (`/BIN/AR.EXE`) & Selective Member Linking (`user/asm.h`, `user/ar.c`, `user/ld.c`, `user/cc.c`, `tools/hlib.py`, `lib/libos.asm`, `lib/rt86.asm`, `/LIB/LIBOS.LIB`, `/LIB/RT86.LIB`)**:
+  - **HLIB v1 Binary Archive Format (`user/asm.h`)**: designed a compact binary static library format (`"HLIB"` magic, 24-byte header, back-to-back raw HOBO v1 `.O` blobs, member directory, and built-in exported global symbol index) optimized for single-read index scanning and direct member seeking on 8088/CF storage.
+  - **Native Archiver (`/BIN/AR.EXE`, `user/ar.c`) & Host Builder (`tools/hlib.py`)**: implemented `/BIN/AR.EXE` (Medium Model MZ, far MCB pools) supporting `AR rcs[v]` (create with symbol index), `AR t[v]` (list members, sizes & symbols), `AR s` (dump symbol index), and `AR x[v]` (extract all or one member), plus byte-identical host builder & source splitter `tools/hlib.py`.
+  - **Selective Member Linking in `LD.EXE` (`user/ld.c`)**: auto-detects `"HLIB"` vs `"HOBO"` inputs by file magic, tags only relocation-referenced externs (`LD_SYM_REF`) so unreferenced header prototypes never pull in dead library code, and runs fixed-point multi-pass archive resolution for intra-library dependencies (raising `LD_MAX_OBJS` to 96).
+  - **Granular Runtime Archives (`/LIB/LIBOS.LIB`, `/LIB/RT86.LIB`)**: split `lib/libos.asm` into 56 per-function `.O` members and `lib/rt86.asm` into 6 per-unit `.O` members, and updated `CC.EXE` to accept `.LIB` inputs directly and link against `/LIB/LIBOS.LIB /LIB/RT86.LIB`.
+  - **On-Target Book8088 Verification**: verified in headless 86Box — `/C/HELLO.C` dropped from **1,374 B → 430 B** (`.text` cut 80% from 1,182 B → 238 B, linking only 5 objects and 0 bytes of `RT86.LIB`), unmodified `/C/KEYB.C` dropped to **2,118 B** (11 objects, saving ~1.3 KB), and native `AR rcsv` → `AR tv` → `AR s` → `CC /C/P2MAIN.C /TEST.LIB` passed end-to-end (`P2TEST: ALL PASSED! KERNEL.BIN=49295 bytes`).
+
+- **Native 8086 C Compiler Phase 1, 2a & 2b (`/BIN/CC.EXE`, `user/cc.h`, `user/cc.c`, `user/cc_lex.c`, `user/cc_parse.c`, `user/cc_x86.c`, `/INC/HOBBYOS.H`, `/LIB/CRT0.O`, `/LIB/LIBOS.LIB`, `/LIB/RT86.LIB`, `/C/*`)**:
   - Implemented a native, function-streaming hobbyOS C compiler compiled as a Medium Model MZ executable (`-mm`, 43.4 KB) using far MCB arenas for global/local symbols, stack IR (3,072 ops/function), string pool (8 KB), struct/union fields, and preprocessor macros.
   - **Clean Frontend → Compact Stack IR → Backend Split**:
     - `cc_lex.c`: streaming lexer + preprocessor (`#include "..."`/`<...>` searching current dir and `/INC`, object-like `#define`, `#undef`, nested `#ifdef`/`#ifndef`/`#else`/`#endif`, `//` and `/* */` comments, escape sequences, adjacent string literal concatenation).

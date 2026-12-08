@@ -21,8 +21,11 @@
 #define LD_FMT_BIN       0
 #define LD_FMT_EXE       1
 
-#define LD_MAX_OBJS      32
-#define LD_MAX_SYMS      1024
+#define LD_MAX_OBJS        96
+#define LD_MAX_INPUTS      32
+#define LD_MAX_LIB_MEMBERS 128
+#define LD_MAX_SYMS        1024
+#define LD_SYM_REF         0x80 /* internal flag: symbol referenced by a relocation */
 #define LD_MAX_RELS      2048
 #define LD_MAX_MZRELS    512
 #define LD_SYM_NAME_LEN  ASM_SYM_NAME_LEN  /* 48 */
@@ -372,10 +375,10 @@ static int write_zeros(const char *path, uint16_t count, uint32_t *off, int *sta
 /* =========================================================================
  * Stage 1: Load & Merge HOBO v1 Object File (.O)
  * ========================================================================= */
-static int ld_load_object(uint8_t obj_idx, const char *path) {
+static int ld_load_object_at(uint8_t obj_idx, const char *path, const char *display_name, uint32_t base_off) {
     hobo_header_t hdr;
     ld_obj_t *obj = &g_ld.objs[obj_idx];
-    uint32_t off = 0;
+    uint32_t off = base_off;
     uint16_t symtab_bytes, reltab_bytes;
     uint16_t seg_str = 0, seg_osym = 0, seg_orel = 0;
     char __far       *strtab = 0;
@@ -383,22 +386,22 @@ static int ld_load_object(uint8_t obj_idx, const char *path) {
     hobo_rel_t __far *orels  = 0;
     uint16_t i;
 
-    ld_strcpy(obj->path, path, LD_PATH_MAX);
+    ld_strcpy(obj->path, display_name, LD_PATH_MAX);
 
-    if (os_file_size(path) < (long)sizeof(hobo_header_t)) {
-        ld_error_s("Cannot open or invalid object file", path);
+    if (base_off == 0 && os_file_size(path) < (long)sizeof(hobo_header_t)) {
+        ld_error_s("Cannot open or invalid object file", display_name);
         return 0;
     }
 
-    if (!read_chunked(path, (uint8_t __far *)&hdr, (uint16_t)sizeof(hdr), 0)) {
-        ld_error_s("Failed reading HOBO header", path);
+    if (!read_chunked(path, (uint8_t __far *)&hdr, (uint16_t)sizeof(hdr), base_off)) {
+        ld_error_s("Failed reading HOBO header", display_name);
         return 0;
     }
 
     if (hdr.magic[0] != HOBO_MAGIC_0 || hdr.magic[1] != HOBO_MAGIC_1 ||
         hdr.magic[2] != HOBO_MAGIC_2 || hdr.magic[3] != HOBO_MAGIC_3 ||
         hdr.version != HOBO_VERSION) {
-        ld_error_s("Not a valid HOBO v1 object file", path);
+        ld_error_s("Not a valid HOBO v1 object file", display_name);
         return 0;
     }
 
@@ -431,7 +434,7 @@ static int ld_load_object(uint8_t obj_idx, const char *path) {
     obj->sym_base  = g_ld.sym_count;
     obj->sym_count = hdr.sym_count;
 
-    off = (uint32_t)sizeof(hobo_header_t);
+    off = base_off + (uint32_t)sizeof(hobo_header_t);
 
     /* Read .text */
     if (hdr.text_size > 0) {
@@ -552,12 +555,131 @@ static int ld_load_object(uint8_t obj_idx, const char *path) {
         dr->addend  = orels[i].addend;
         dr->obj_idx = obj_idx;
         dr->pad     = 0;
+        if (dr->sym_idx < g_ld.sym_count) {
+            g_ld.syms[dr->sym_idx].flags |= LD_SYM_REF;
+        }
     }
 
     if (seg_str)  os_mem_free(seg_str);
     if (seg_orel) os_mem_free(seg_orel);
     if (seg_osym) os_mem_free(seg_osym);
     return (g_ld.errors == 0);
+}
+
+/* =========================================================================
+ * Stage 1b: Selective HLIB v1 Archive Loading
+ * ========================================================================= */
+static int ld_is_needed_extern(const char __far *sym_name) {
+    uint16_t i;
+    if (ld_find_global_far(sym_name) >= 0) return 0;
+    if (g_ld.has_entry && far_strcmp_near(sym_name, g_ld.entry_sym) == 0) return 1;
+    for (i = 0; i < g_ld.sym_count; i++) {
+        if ((g_ld.syms[i].flags & (HOBO_SYM_EXTERN | LD_SYM_REF)) == (HOBO_SYM_EXTERN | LD_SYM_REF) &&
+            far_strcmp_far(g_ld.syms[i].name, sym_name) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int ld_load_archive(const char *lib_path) {
+    hlib_header_t hdr;
+    uint16_t dir_bytes, sym_bytes;
+    uint16_t seg_dir = 0, seg_sym = 0, seg_str = 0;
+    hlib_member_t __far *lmembers = 0;
+    hlib_sym_t    __far *lsyms    = 0;
+    char          __far *lstr     = 0;
+    static uint8_t s_loaded[LD_MAX_LIB_MEMBERS];
+    uint16_t i, s;
+    int pulled, ok = 1;
+
+    if (!read_chunked(lib_path, (uint8_t __far *)&hdr, (uint16_t)sizeof(hdr), 0)) {
+        ld_error_s("Failed reading HLIB header", lib_path);
+        return 0;
+    }
+    if (hdr.magic[0] != HLIB_MAGIC_0 || hdr.magic[1] != HLIB_MAGIC_1 ||
+        hdr.magic[2] != HLIB_MAGIC_2 || hdr.magic[3] != HLIB_MAGIC_3 ||
+        hdr.version != HLIB_VERSION) {
+        ld_error_s("Not a valid HLIB v1 archive", lib_path);
+        return 0;
+    }
+    if (hdr.member_count == 0 || hdr.sym_count == 0) return 1;
+    if (hdr.member_count > LD_MAX_LIB_MEMBERS) {
+        ld_error_s("Archive has too many members (max 128)", lib_path);
+        return 0;
+    }
+
+    dir_bytes = (uint16_t)(hdr.member_count * (uint16_t)sizeof(hlib_member_t));
+    sym_bytes = (uint16_t)(hdr.sym_count * (uint16_t)sizeof(hlib_sym_t));
+
+    seg_dir = os_mem_alloc((uint16_t)((dir_bytes + 15u) >> 4));
+    seg_sym = os_mem_alloc((uint16_t)((sym_bytes + 15u) >> 4));
+    if (hdr.strtab_size > 0) {
+        seg_str = os_mem_alloc((uint16_t)((hdr.strtab_size + 15u) >> 4));
+    }
+    if (!seg_dir || !seg_sym || (hdr.strtab_size > 0 && !seg_str)) {
+        if (seg_str) os_mem_free(seg_str);
+        if (seg_sym) os_mem_free(seg_sym);
+        if (seg_dir) os_mem_free(seg_dir);
+        ld_error("Out of memory reading archive index");
+        return 0;
+    }
+
+    lmembers = (hlib_member_t __far *)MK_FP(seg_dir, 0);
+    lsyms    = (hlib_sym_t    __far *)MK_FP(seg_sym, 0);
+    lstr     = (char          __far *)MK_FP(seg_str, 0);
+
+    if (!read_chunked(lib_path, (uint8_t __far *)lmembers, dir_bytes, hdr.dir_off) ||
+        !read_chunked(lib_path, (uint8_t __far *)lsyms, sym_bytes, hdr.sym_off) ||
+        (hdr.strtab_size > 0 &&
+         !read_chunked(lib_path, (uint8_t __far *)lstr, hdr.strtab_size,
+                       hdr.sym_off + (uint32_t)sym_bytes))) {
+        os_mem_free(seg_dir);
+        os_mem_free(seg_sym);
+        if (seg_str) os_mem_free(seg_str);
+        ld_error_s("Failed reading archive index", lib_path);
+        return 0;
+    }
+
+    for (i = 0; i < hdr.member_count; i++) s_loaded[i] = 0;
+
+    /* Fixed-point selective member resolution */
+    do {
+        pulled = 0;
+        for (s = 0; s < hdr.sym_count; s++) {
+            uint16_t midx = lsyms[s].member_idx;
+            const char __far *sname;
+            if (midx >= hdr.member_count || s_loaded[midx]) continue;
+            if (lsyms[s].name_off >= hdr.strtab_size) continue;
+            sname = lstr + lsyms[s].name_off;
+            if (ld_is_needed_extern(sname)) {
+                char dname[HLIB_NAME_LEN];
+                uint16_t k;
+                for (k = 0; k < HLIB_NAME_LEN - 1 && lmembers[midx].name[k]; k++) {
+                    dname[k] = lmembers[midx].name[k];
+                }
+                dname[k] = '\0';
+
+                if (g_ld.obj_count >= LD_MAX_OBJS) {
+                    ld_error("Too many linked object members (max 96)");
+                    ok = 0;
+                    break;
+                }
+                if (!ld_load_object_at((uint8_t)g_ld.obj_count, lib_path, dname, lmembers[midx].offset)) {
+                    ok = 0;
+                    break;
+                }
+                g_ld.obj_count++;
+                s_loaded[midx] = 1;
+                pulled = 1;
+            }
+        }
+    } while (ok && pulled);
+
+    if (seg_str) os_mem_free(seg_str);
+    os_mem_free(seg_sym);
+    os_mem_free(seg_dir);
+    return ok && (g_ld.errors == 0);
 }
 
 /* =========================================================================
@@ -644,11 +766,12 @@ static int ld_layout_and_resolve(void) {
         s->resolved = 1;
     }
 
-    /* Pass B: Resolve all EXTERN symbols against global table or linker builtins */
+    /* Pass B: Resolve all referenced EXTERN symbols against global table or linker builtins */
     for (i = 0; i < g_ld.sym_count; i++) {
         ld_sym_t __far *s = &g_ld.syms[i];
         int gidx;
         if (!(s->flags & HOBO_SYM_EXTERN)) continue;
+        if (!(s->flags & LD_SYM_REF)) continue;
 
         gidx = ld_find_global_far(s->name);
         if (gidx >= 0) {
@@ -1002,7 +1125,7 @@ static void free_buffers(void) {
 int app_main(void) {
     char args[256];
     char *argv[40];
-    char *in_files[LD_MAX_OBJS];
+    char *in_files[LD_MAX_INPUTS];
     int argc = 0, in_count = 0, i;
     int ok = 0;
 
@@ -1084,8 +1207,8 @@ int app_main(void) {
             os_putc('\n');
             return 1;
         } else {
-            if (in_count >= LD_MAX_OBJS) {
-                os_puts("LD: Too many input object files (max 32)\n");
+            if (in_count >= LD_MAX_INPUTS) {
+                os_puts("LD: Too many input files (max 32)\n");
                 return 1;
             }
             in_files[in_count++] = argv[i];
@@ -1103,10 +1226,24 @@ int app_main(void) {
 
     if (!alloc_buffers()) return 1;
 
-    /* Stage 1: Load all input .O files */
+    /* Stage 1: Load input .O files and selectively resolve .LIB archives */
     for (i = 0; i < in_count; i++) {
-        if (!ld_load_object((uint8_t)i, in_files[i])) break;
-        g_ld.obj_count++;
+        char magic[4];
+        if (!read_chunked(in_files[i], (uint8_t __far *)magic, 4, 0)) {
+            ld_error_s("Cannot open input file", in_files[i]);
+            break;
+        }
+        if (magic[0] == HLIB_MAGIC_0 && magic[1] == HLIB_MAGIC_1 &&
+            magic[2] == HLIB_MAGIC_2 && magic[3] == HLIB_MAGIC_3) {
+            if (!ld_load_archive(in_files[i])) break;
+        } else {
+            if (g_ld.obj_count >= LD_MAX_OBJS) {
+                ld_error("Too many linked object members (max 96)");
+                break;
+            }
+            if (!ld_load_object_at((uint8_t)g_ld.obj_count, in_files[i], in_files[i], 0)) break;
+            g_ld.obj_count++;
+        }
     }
 
     /* Stage 2 & 3: Layout, resolve symbols, apply relocations */

@@ -1,71 +1,13 @@
 ; Copyright (C) 2026 Benoit Colson
 ; SPDX-License-Identifier: GPL-3.0-or-later
 ;
-; Native hobbyOS System Call & Utility Library (LIBOS.O) for CC.EXE (16-bit cdecl).
+; Native hobbyOS System Call & Utility Library (LIBOS.LIB) for CC.EXE (16-bit cdecl).
+; Split into per-function archive members via '; === MEMBER: <name> ==='.
 ; Calling convention: args at [bp+4], [bp+6], [bp+8]...; return in AX; preserve BP/SI/DI.
 
-[BITS 16]
-CPU 8086
-
+; === MEMBER: OS_EXIT ===
 global _os_exit
-global _os_putc
-global _os_puts
-global _os_getc
-global _os_kbhit
-global _os_keyb_getc_direct
-global _os_keyb_kbhit_direct
-global _os_keyb_set_map
-global _os_keyb_get_name
-global _os_keyb_state
-global _os_cls
-global _os_set_cursor
-global _os_get_args
-global _os_cpu_type
-global _os_video_type
-global _os_exec
-global _os_mem_alloc
-global _get_ds
-global _os_mem_free
-global _os_mem_avail
-global _os_file_delete
-global _os_file_size
-global _os_file_read
-global _os_file_write
-global _os_file_read_offset
-global _os_file_write_offset
-global _os_dir_entry
-global _os_dir_entry_at
-global _os_mkdir
-global _os_rmdir
-global _os_chdir
-global _os_getcwd
-global _os_gfx_set_mode
-global _os_gfx_clear
-global _os_gfx_putpixel
-global _os_gfx_vsync
-global _os_sound_tone
-global _os_sound_stop
-global _os_sound_get_vol
-global _os_sound_set_vol
-global _os_sound_info_ex
-global _os_print_uint
-global _os_print_int
-global _os_print_ulong
-global _os_print_long
-global _far_peek8
-global _far_poke8
-global _far_peek16
-global _far_poke16
-global _far_copy_in
-global _far_copy_out
-global _strlen
-global _strcmp
-global _strcpy
-global _memset
-global _memcpy
-
 section .text
-
 ; void os_exit(int code)
 _os_exit:
     push bp
@@ -76,6 +18,9 @@ _os_exit:
     pop bp
     ret
 
+; === MEMBER: OS_PUTC ===
+global _os_putc
+section .text
 ; void os_putc(char c)
 _os_putc:
     push bp
@@ -86,6 +31,9 @@ _os_putc:
     pop bp
     ret
 
+; === MEMBER: OS_PUTS ===
+global _os_puts
+section .text
 ; void os_puts(const char *s)
 _os_puts:
     push bp
@@ -96,6 +44,9 @@ _os_puts:
     pop bp
     ret
 
+; === MEMBER: OS_GETC ===
+global _os_getc
+section .text
 ; int os_getc(void)
 _os_getc:
     mov ah, 0x03
@@ -103,6 +54,9 @@ _os_getc:
     xor ah, ah
     ret
 
+; === MEMBER: OS_KBHIT ===
+global _os_kbhit
+section .text
 ; int os_kbhit(void)
 _os_kbhit:
     mov ah, 0x04
@@ -110,6 +64,9 @@ _os_kbhit:
     xor ah, ah
     ret
 
+; === MEMBER: OS_KGETC ===
+global _os_keyb_getc_direct
+section .text
 ; uint16_t os_keyb_getc_direct(void)
 _os_keyb_getc_direct:
     mov ah, 0x0E
@@ -117,6 +74,9 @@ _os_keyb_getc_direct:
     int 0x21
     ret
 
+; === MEMBER: OS_KKBHIT ===
+global _os_keyb_kbhit_direct
+section .text
 ; int os_keyb_kbhit_direct(void)
 _os_keyb_kbhit_direct:
     mov ah, 0x0E
@@ -124,6 +84,9 @@ _os_keyb_kbhit_direct:
     int 0x21
     ret
 
+; === MEMBER: OS_KSETMAP ===
+global _os_keyb_set_map
+section .text
 ; int os_keyb_set_map(const os_keymap_t *map)
 _os_keyb_set_map:
     push bp
@@ -138,6 +101,9 @@ _os_keyb_set_map:
     pop bp
     ret
 
+; === MEMBER: OS_KNAME ===
+global _os_keyb_get_name
+section .text
 ; int os_keyb_get_name(char *name_buf)
 _os_keyb_get_name:
     push bp
@@ -152,6 +118,9 @@ _os_keyb_get_name:
     pop bp
     ret
 
+; === MEMBER: OS_KSTATE ===
+global _os_keyb_state
+section .text
 ; int os_keyb_state(uint8_t scancode)
 _os_keyb_state:
     push bp
@@ -162,12 +131,18 @@ _os_keyb_state:
     pop bp
     ret
 
+; === MEMBER: OS_CLS ===
+global _os_cls
+section .text
 ; void os_cls(void)
 _os_cls:
     mov ah, 0x05
     int 0x21
     ret
 
+; === MEMBER: OS_CURSOR ===
+global _os_set_cursor
+section .text
 ; void os_set_cursor(int row, int col)
 _os_set_cursor:
     push bp
@@ -179,12 +154,18 @@ _os_set_cursor:
     pop bp
     ret
 
+; === MEMBER: OS_ARGS ===
+global _os_get_args
+section .text
 ; char *os_get_args(void)
 _os_get_args:
     mov ah, 0x08
     int 0x21
     ret
 
+; === MEMBER: OS_CPU ===
+global _os_cpu_type
+section .text
 ; int os_cpu_type(void)
 _os_cpu_type:
     mov ah, 0x0B
@@ -192,6 +173,9 @@ _os_cpu_type:
     xor ah, ah
     ret
 
+; === MEMBER: OS_VIDEO ===
+global _os_video_type
+section .text
 ; int os_video_type(void)
 _os_video_type:
     mov ah, 0x0C
@@ -199,6 +183,9 @@ _os_video_type:
     xor ah, ah
     ret
 
+; === MEMBER: OS_EXEC ===
+global _os_exec
+section .text
 ; int os_exec(const char *filename, const char *args)
 _os_exec:
     push bp
@@ -214,11 +201,17 @@ _os_exec:
     pop bp
     ret
 
+; === MEMBER: GET_DS ===
+global _get_ds
+section .text
 ; uint16_t get_ds(void)
 _get_ds:
     mov ax, ds
     ret
 
+; === MEMBER: OS_MALLOC ===
+global _os_mem_alloc
+section .text
 ; unsigned int os_mem_alloc(unsigned int paras)
 _os_mem_alloc:
     push bp
@@ -229,6 +222,9 @@ _os_mem_alloc:
     pop bp
     ret
 
+; === MEMBER: OS_MFREE ===
+global _os_mem_free
+section .text
 ; void os_mem_free(unsigned int seg)
 _os_mem_free:
     push bp
@@ -239,12 +235,18 @@ _os_mem_free:
     pop bp
     ret
 
+; === MEMBER: OS_MAVAIL ===
+global _os_mem_avail
+section .text
 ; unsigned int os_mem_avail(void)
 _os_mem_avail:
     mov ah, 0x32
     int 0x21
     ret
 
+; === MEMBER: OS_FDEL ===
+global _os_file_delete
+section .text
 ; int os_file_delete(const char *path)
 _os_file_delete:
     push bp
@@ -255,6 +257,9 @@ _os_file_delete:
     pop bp
     ret
 
+; === MEMBER: OS_FSIZE ===
+global _os_file_size
+section .text
 ; long os_file_size(const char *path) -> DX:AX
 _os_file_size:
     push bp
@@ -265,6 +270,9 @@ _os_file_size:
     pop bp
     ret
 
+; === MEMBER: OS_FREAD ===
+global _os_file_read
+section .text
 ; uint16_t os_file_read(const char *path, void *buf, uint16_t max_len)
 _os_file_read:
     push bp
@@ -281,6 +289,9 @@ _os_file_read:
     pop bp
     ret
 
+; === MEMBER: OS_FWRITE ===
+global _os_file_write
+section .text
 ; uint16_t os_file_write(const char *path, const void *buf, uint16_t len)
 _os_file_write:
     push bp
@@ -297,6 +308,9 @@ _os_file_write:
     pop bp
     ret
 
+; === MEMBER: OS_FRDOFF ===
+global _os_file_read_offset
+section .text
 ; uint16_t os_file_read_offset(const char *path, void *buf, uint16_t max_len, uint32_t offset)
 ; [bp+4]=path, [bp+6]=buf, [bp+8]=max_len, [bp+10]=off_lo, [bp+12]=off_hi
 _os_file_read_offset:
@@ -318,6 +332,9 @@ _os_file_read_offset:
     pop bp
     ret
 
+; === MEMBER: OS_FWROFF ===
+global _os_file_write_offset
+section .text
 ; uint16_t os_file_write_offset(const char *path, const void *buf, uint16_t len, uint32_t offset)
 _os_file_write_offset:
     push bp
@@ -338,6 +355,9 @@ _os_file_write_offset:
     pop bp
     ret
 
+; === MEMBER: OS_DIR ===
+global _os_dir_entry
+section .text
 ; int os_dir_entry(uint16_t index, os_dir_entry_t *entry)
 _os_dir_entry:
     push bp
@@ -354,6 +374,9 @@ _os_dir_entry:
     pop bp
     ret
 
+; === MEMBER: OS_DIRAT ===
+global _os_dir_entry_at
+section .text
 ; int os_dir_entry_at(const char *path, uint16_t index, os_dir_entry_t *entry)
 _os_dir_entry_at:
     push bp
@@ -370,6 +393,9 @@ _os_dir_entry_at:
     pop bp
     ret
 
+; === MEMBER: OS_MKDIR ===
+global _os_mkdir
+section .text
 ; int os_mkdir(const char *path)
 _os_mkdir:
     push bp
@@ -380,6 +406,9 @@ _os_mkdir:
     pop bp
     ret
 
+; === MEMBER: OS_RMDIR ===
+global _os_rmdir
+section .text
 ; int os_rmdir(const char *path)
 _os_rmdir:
     push bp
@@ -390,6 +419,9 @@ _os_rmdir:
     pop bp
     ret
 
+; === MEMBER: OS_CHDIR ===
+global _os_chdir
+section .text
 ; int os_chdir(const char *path)
 _os_chdir:
     push bp
@@ -400,6 +432,9 @@ _os_chdir:
     pop bp
     ret
 
+; === MEMBER: OS_GETCWD ===
+global _os_getcwd
+section .text
 ; int os_getcwd(char *buf, unsigned int max_len)
 _os_getcwd:
     push bp
@@ -415,6 +450,9 @@ _os_getcwd:
     pop bp
     ret
 
+; === MEMBER: OS_GMODE ===
+global _os_gfx_set_mode
+section .text
 ; int os_gfx_set_mode(int mode)
 _os_gfx_set_mode:
     push bp
@@ -425,6 +463,9 @@ _os_gfx_set_mode:
     pop bp
     ret
 
+; === MEMBER: OS_GCLEAR ===
+global _os_gfx_clear
+section .text
 ; void os_gfx_clear(int color)
 _os_gfx_clear:
     push bp
@@ -435,6 +476,9 @@ _os_gfx_clear:
     pop bp
     ret
 
+; === MEMBER: OS_GPIX ===
+global _os_gfx_putpixel
+section .text
 ; void os_gfx_putpixel(int x, int y, int color)
 _os_gfx_putpixel:
     push bp
@@ -447,12 +491,18 @@ _os_gfx_putpixel:
     pop bp
     ret
 
+; === MEMBER: OS_GVSYNC ===
+global _os_gfx_vsync
+section .text
 ; void os_gfx_vsync(void)
 _os_gfx_vsync:
     mov ah, 0x63
     int 0x21
     ret
 
+; === MEMBER: OS_STONE ===
+global _os_sound_tone
+section .text
 ; void os_sound_tone(unsigned int freq_hz)
 _os_sound_tone:
     push bp
@@ -463,12 +513,18 @@ _os_sound_tone:
     pop bp
     ret
 
+; === MEMBER: OS_SSTOP ===
+global _os_sound_stop
+section .text
 ; void os_sound_stop(void)
 _os_sound_stop:
     mov ah, 0x72
     int 0x21
     ret
 
+; === MEMBER: OS_SGVOL ===
+global _os_sound_get_vol
+section .text
 ; int16_t os_sound_get_vol(uint8_t channel)
 _os_sound_get_vol:
     push bp
@@ -480,6 +536,9 @@ _os_sound_get_vol:
     pop bp
     ret
 
+; === MEMBER: OS_SSVOL ===
+global _os_sound_set_vol
+section .text
 ; int16_t os_sound_set_vol(uint8_t channel, uint8_t pct)
 _os_sound_set_vol:
     push bp
@@ -493,6 +552,9 @@ _os_sound_set_vol:
     pop bp
     ret
 
+; === MEMBER: OS_SINFO ===
+global _os_sound_info_ex
+section .text
 ; int os_sound_info_ex(uint16_t *port, uint16_t *channels, uint8_t *sb_type, uint16_t *sb_base)
 ; [bp+4]=port, [bp+6]=channels, [bp+8]=sb_type, [bp+10]=sb_base
 _os_sound_info_ex:
@@ -533,6 +595,51 @@ _os_sound_info_ex:
     pop bp
     ret
 
+; === MEMBER: OS_SBNAME ===
+global _os_sound_sb_name
+section .text
+; const char *os_sound_sb_name(uint8_t sb_type)
+_os_sound_sb_name:
+    push bp
+    mov bp, sp
+    mov al, [bp + 4]
+    cmp al, 4
+    je .sb16
+    cmp al, 3
+    je .sbpro
+    cmp al, 2
+    je .sb20
+    cmp al, 1
+    je .sb10
+    mov ax, .s_none
+    pop bp
+    ret
+.sb16:
+    mov ax, .s_16
+    pop bp
+    ret
+.sbpro:
+    mov ax, .s_pro
+    pop bp
+    ret
+.sb20:
+    mov ax, .s_20
+    pop bp
+    ret
+.sb10:
+    mov ax, .s_10
+    pop bp
+    ret
+section .data
+.s_16:   db "Sound Blaster 16 (CT1745 Mixer)", 0
+.s_pro:  db "Sound Blaster Pro (CT1345 Mixer)", 0
+.s_20:   db "Sound Blaster 2.0", 0
+.s_10:   db "Sound Blaster 1.0/1.5", 0
+.s_none: db "None / Unsupported", 0
+
+; === MEMBER: OS_PUINT ===
+global _os_print_uint
+section .text
 ; void os_print_uint(unsigned int v)
 _os_print_uint:
     push bp
@@ -556,6 +663,10 @@ _os_print_uint:
     pop bp
     ret
 
+; === MEMBER: OS_PINT ===
+extern _os_print_uint
+global _os_print_int
+section .text
 ; void os_print_int(int v)
 _os_print_int:
     push bp
@@ -576,6 +687,9 @@ _os_print_int:
     pop bp
     ret
 
+; === MEMBER: OS_PULONG ===
+global _os_print_ulong
+section .text
 ; void os_print_ulong(unsigned long v)  [bp+4]=lo, [bp+6]=hi
 _os_print_ulong:
     push bp
@@ -587,7 +701,6 @@ _os_print_ulong:
     xor cx, cx          ; digit count
     mov bx, 10
 .pul_div:
-    ; Divide DX:AX by 10 -> new_hi = DX/10, rem1 = DX%10, new_lo = (rem1:AX)/10, digit = rem2
     mov si, ax          ; save lo
     mov ax, dx          ; ax = hi
     xor dx, dx
@@ -612,6 +725,10 @@ _os_print_ulong:
     pop bp
     ret
 
+; === MEMBER: OS_PLONG ===
+extern _os_print_ulong
+global _os_print_long
+section .text
 ; void os_print_long(long v)  [bp+4]=lo, [bp+6]=hi
 _os_print_long:
     push bp
@@ -638,6 +755,9 @@ _os_print_long:
     pop bp
     ret
 
+; === MEMBER: FAR_PK8 ===
+global _far_peek8
+section .text
 ; uint8_t far_peek8(uint16_t seg, uint16_t off)
 _far_peek8:
     push bp
@@ -649,6 +769,9 @@ _far_peek8:
     pop bp
     ret
 
+; === MEMBER: FAR_PO8 ===
+global _far_poke8
+section .text
 ; void far_poke8(uint16_t seg, uint16_t off, uint8_t val)
 _far_poke8:
     push bp
@@ -660,6 +783,9 @@ _far_poke8:
     pop bp
     ret
 
+; === MEMBER: FAR_PK16 ===
+global _far_peek16
+section .text
 ; uint16_t far_peek16(uint16_t seg, uint16_t off)
 _far_peek16:
     push bp
@@ -670,6 +796,9 @@ _far_peek16:
     pop bp
     ret
 
+; === MEMBER: FAR_PO16 ===
+global _far_poke16
+section .text
 ; void far_poke16(uint16_t seg, uint16_t off, uint16_t val)
 _far_poke16:
     push bp
@@ -681,6 +810,9 @@ _far_poke16:
     pop bp
     ret
 
+; === MEMBER: FAR_CPIN ===
+global _far_copy_in
+section .text
 ; void far_copy_in(void *dst, uint16_t src_seg, uint16_t src_off, uint16_t len)
 _far_copy_in:
     push bp
@@ -701,6 +833,9 @@ _far_copy_in:
     pop bp
     ret
 
+; === MEMBER: FAR_CPOUT ===
+global _far_copy_out
+section .text
 ; void far_copy_out(uint16_t dst_seg, uint16_t dst_off, const void *src, uint16_t len)
 _far_copy_out:
     push bp
@@ -717,6 +852,9 @@ _far_copy_out:
     pop bp
     ret
 
+; === MEMBER: STRLEN ===
+global _strlen
+section .text
 ; unsigned int strlen(const char *s)
 _strlen:
     push bp
@@ -735,6 +873,9 @@ _strlen:
     pop bp
     ret
 
+; === MEMBER: STRCMP ===
+global _strcmp
+section .text
 ; int strcmp(const char *a, const char *b)
 _strcmp:
     push bp
@@ -766,6 +907,9 @@ _strcmp:
     pop bp
     ret
 
+; === MEMBER: STRCPY ===
+global _strcpy
+section .text
 ; char *strcpy(char *dst, const char *src)
 _strcpy:
     push bp
@@ -787,6 +931,9 @@ _strcpy:
     pop bp
     ret
 
+; === MEMBER: MEMSET ===
+global _memset
+section .text
 ; void *memset(void *dst, int val, unsigned int n)
 _memset:
     push bp
@@ -804,6 +951,9 @@ _memset:
     pop bp
     ret
 
+; === MEMBER: MEMCPY ===
+global _memcpy
+section .text
 ; void *memcpy(void *dst, const void *src, unsigned int n)
 _memcpy:
     push bp

@@ -83,13 +83,19 @@ void cc_error_s(const char *msg, const char *arg) {
 }
 
 /* =========================================================================
- * Buffered ASM Output Writer
+ * Buffered ASM Output Writer (with 1-line peephole filter)
  * ========================================================================= */
-#define OUT_BUF_SZ 1024
+#define OUT_BUF_SZ  1024
+#define LINE_BUF_SZ 128
 static uint8_t  s_out_buf[OUT_BUF_SZ];
 static uint16_t s_out_pos;
 static uint32_t s_out_off;
 static int      s_out_started;
+
+static char     s_prev_line[LINE_BUF_SZ];
+static int      s_has_prev;
+static char     s_cur_line[LINE_BUF_SZ];
+static uint16_t s_cur_len;
 
 static void asm_out_flush(void) {
     if (s_out_pos == 0) return;
@@ -104,20 +110,91 @@ static void asm_out_flush(void) {
     s_out_pos = 0;
 }
 
+static void asm_raw_puts(const char *s) {
+    while (*s) {
+        if (s_out_pos >= OUT_BUF_SZ) asm_out_flush();
+        s_out_buf[s_out_pos++] = (uint8_t)*s++;
+    }
+}
+
+static int is_jmp_to_label(const char *jmp_line, const char *lbl_line) {
+    int i = 0;
+    if (jmp_line[0] != ' ' || jmp_line[1] != ' ' || jmp_line[2] != ' ' || jmp_line[3] != ' ' ||
+        jmp_line[4] != 'j' || jmp_line[5] != 'm' || jmp_line[6] != 'p' || jmp_line[7] != ' ' ||
+        jmp_line[8] != '.') return 0;
+    if (lbl_line[0] != '.') return 0;
+    while (jmp_line[8 + i] && jmp_line[8 + i] != '\n') {
+        if (lbl_line[i] != jmp_line[8 + i]) return 0;
+        i++;
+    }
+    return (lbl_line[i] == ':' && lbl_line[i + 1] == '\n');
+}
+
+static void asm_emit_line(const char *line) {
+    /* Drop no-op add/sub 0 */
+    if (cc_strcmp(line, "    add ax, 0\n") == 0 ||
+        cc_strcmp(line, "    sub ax, 0\n") == 0) {
+        return;
+    }
+
+    if (s_has_prev) {
+        if (cc_strcmp(s_prev_line, "    push ax\n") == 0) {
+            if (cc_strcmp(line, "    pop ax\n") == 0 ||
+                cc_strcmp(line, "    add sp, 2\n") == 0) {
+                s_has_prev = 0;
+                return;
+            }
+            if (cc_strcmp(line, "    pop bx\n") == 0) {
+                cc_strcpy(s_prev_line, "    mov bx, ax\n", LINE_BUF_SZ);
+                return;
+            }
+            if (cc_strcmp(line, "    pop cx\n") == 0) {
+                cc_strcpy(s_prev_line, "    mov cx, ax\n", LINE_BUF_SZ);
+                return;
+            }
+        }
+        if (is_jmp_to_label(s_prev_line, line)) {
+            cc_strcpy(s_prev_line, line, LINE_BUF_SZ);
+            return;
+        }
+        asm_raw_puts(s_prev_line);
+    }
+
+    cc_strcpy(s_prev_line, line, LINE_BUF_SZ);
+    s_has_prev = 1;
+}
+
 void asm_out_open(const char *path) {
     cc_strcpy(g_cc.asm_path, path, CC_PATH_MAX);
     s_out_pos = 0;
     s_out_off = 0;
     s_out_started = 0;
+    s_has_prev = 0;
+    s_cur_len = 0;
 }
 
 void asm_out_close(void) {
+    if (s_cur_len > 0) {
+        s_cur_line[s_cur_len] = '\0';
+        asm_emit_line(s_cur_line);
+        s_cur_len = 0;
+    }
+    if (s_has_prev) {
+        asm_raw_puts(s_prev_line);
+        s_has_prev = 0;
+    }
     asm_out_flush();
 }
 
 void asm_out_putc(char c) {
-    if (s_out_pos >= OUT_BUF_SZ) asm_out_flush();
-    s_out_buf[s_out_pos++] = (uint8_t)c;
+    if (s_cur_len < LINE_BUF_SZ - 2u) {
+        s_cur_line[s_cur_len++] = c;
+    }
+    if (c == '\n') {
+        s_cur_line[s_cur_len] = '\0';
+        asm_emit_line(s_cur_line);
+        s_cur_len = 0;
+    }
 }
 
 void asm_out_puts(const char *s) {
@@ -216,7 +293,12 @@ static void replace_ext(const char *in_path, const char *new_ext, char *out, int
 
 static int is_obj_file(const char *path) {
     int n = cc_strlen(path);
-    return (n >= 2 && path[n - 2] == '.' && (path[n - 1] == 'o' || path[n - 1] == 'O'));
+    if (n >= 2 && path[n - 2] == '.' && (path[n - 1] == 'o' || path[n - 1] == 'O')) return 1;
+    if (n >= 4 && path[n - 4] == '.' &&
+        (path[n - 3] == 'l' || path[n - 3] == 'L') &&
+        (path[n - 2] == 'i' || path[n - 2] == 'I') &&
+        (path[n - 1] == 'b' || path[n - 1] == 'B')) return 1;
+    return 0;
 }
 
 static int compile_one_c(const char *in_c, const char *out_asm, int verbose) {
@@ -378,7 +460,7 @@ int app_main(void) {
                 int rc;
                 cmd[0] = '\0';
                 if (verbose) cc_strcat(cmd, "-v ", 192);
-                cc_strcat(cmd, "-O0 -f obj ", 192);
+                cc_strcat(cmd, "-f obj ", 192);
                 cc_strcat(cmd, tmp_asm, 192);
                 cc_strcat(cmd, " -o ", 192);
                 cc_strcat(cmd, obj_paths[i], 192);
@@ -394,7 +476,7 @@ int app_main(void) {
 
     if (stop_asm || stop_obj) return 0;
 
-    /* Link CRT0.O + all input .O + LIBOS.O + RT86.O -> .BIN/.EXE */
+    /* Link CRT0.O + all input .O/.LIB + LIBOS.LIB + RT86.LIB -> .BIN/.EXE */
     {
         char cmd[256];
         int rc;
@@ -406,7 +488,7 @@ int app_main(void) {
             cc_strcat(cmd, obj_paths[i], 256);
             cc_strcat(cmd, " ", 256);
         }
-        cc_strcat(cmd, "/LIB/LIBOS.O /LIB/RT86.O -o ", 256);
+        cc_strcat(cmd, "/LIB/LIBOS.LIB /LIB/RT86.LIB -o ", 256);
         cc_strcat(cmd, out_path, 256);
         rc = os_exec("/BIN/LD.EXE", cmd);
         for (i = 0; i < in_count; i++) {

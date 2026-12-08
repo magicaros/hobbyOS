@@ -149,17 +149,8 @@ extern void    os_sound_tone(uint16_t freq_hz);
 extern void    os_sound_stop(void);
 extern int16_t os_sound_get_vol(uint8_t channel);
 extern int16_t os_sound_set_vol(uint8_t channel, uint8_t pct);
-extern int     os_sound_info_ex(uint16_t *port, uint16_t *channels, uint8_t *sb_type, uint16_t *sb_base);
-
-static const char *os_sound_sb_name(uint8_t sb_type) {
-    switch (sb_type) {
-    case SB_TYPE_16:   return "Sound Blaster 16 (CT1745 Mixer)";
-    case SB_TYPE_PRO:  return "Sound Blaster Pro (CT1345 Mixer)";
-    case SB_TYPE_SB20: return "Sound Blaster 2.0";
-    case SB_TYPE_SB10: return "Sound Blaster 1.0/1.5";
-    default:           return "None / Unsupported";
-    }
-}
+extern int         os_sound_info_ex(uint16_t *port, uint16_t *channels, uint8_t *sb_type, uint16_t *sb_base);
+extern const char *os_sound_sb_name(uint8_t sb_type);
 
 /* Formatting & String Utilities */
 extern void     os_print_uint(uint16_t v);
