@@ -953,7 +953,17 @@ void cc_lex_next(void) {
             case ']': g_cc.tok = TK_RBRACK; return;
             case ';': g_cc.tok = TK_SEMI;   return;
             case ',': g_cc.tok = TK_COMMA;  return;
-            case '.': g_cc.tok = TK_DOT;    return;
+            case '.': {
+                int c2 = raw_getc();
+                if (c2 == '.') {
+                    int c3 = raw_getc();
+                    if (c3 == '.') { g_cc.tok = TK_ELLIPSIS; return; }
+                    if (c3 >= 0) raw_ungetc(c3);
+                }
+                if (c2 >= 0) raw_ungetc(c2);
+                g_cc.tok = TK_DOT;
+                return;
+            }
             case ':': g_cc.tok = TK_COLON;  return;
             case '?': g_cc.tok = TK_QUEST;  return;
             case '~': g_cc.tok = TK_TILDE;  return;

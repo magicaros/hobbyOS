@@ -553,8 +553,8 @@ int app_main(void) {
             cc_strcat(cmd, obj_paths[i], 256);
             cc_strcat(cmd, " ", 256);
         }
-        if (g_cc.medium_model) cc_strcat(cmd, "/LIB/LIBOS_MM.LIB /LIB/RT86_MM.LIB -o ", 256);
-        else                   cc_strcat(cmd, "/LIB/LIBOS.LIB /LIB/RT86.LIB -o ", 256);
+        if (g_cc.medium_model) cc_strcat(cmd, "/LIB/LIBC_MM.LIB /LIB/LIBOS_MM.LIB /LIB/RT86_MM.LIB -o ", 256);
+        else                   cc_strcat(cmd, "/LIB/LIBC.LIB /LIB/LIBOS.LIB /LIB/RT86.LIB -o ", 256);
         cc_strcat(cmd, out_path, 256);
         rc = os_exec("/BIN/LD.EXE", cmd);
         for (i = 0; i < in_count; i++) {

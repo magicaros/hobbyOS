@@ -2488,8 +2488,10 @@ int cc_parse_translation_unit(void) {
                         }
                     }
                     while (g_cc.tok != TK_RPAREN && g_cc.tok != TK_EOF) {
-                        cc_type_t pt = parse_base_type(0, 0, 0);
+                        cc_type_t pt;
                         char pname[CC_NAME_LEN];
+                        if (g_cc.tok == TK_ELLIPSIS) { cc_lex_next(); break; }
+                        pt = parse_base_type(0, 0, 0);
                         if (parse_declarator(&pt, pname)) {
                             if (g_cc.tok == TK_LBRACK) {
                                 cc_lex_next();

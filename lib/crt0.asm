@@ -48,9 +48,59 @@ _start:
     rep stosb
 .bss_done:
 
+    ; Tokenize DS:FF00 command line into argc/argv (cdecl: supports both main() and main(argc, argv))
+    mov si, 0xFF00
+    mov di, _crt_argbuf
+    mov bx, _crt_argv
+    mov word [bx], _crt_arg0
+    add bx, 2
+    mov cx, 1               ; argc = 1 (argv[0] = "")
+.arg_skip:
+    mov al, [si]
+    test al, al
+    jz .arg_done
+    cmp al, ' '
+    je .arg_ws
+    cmp al, 9
+    je .arg_ws
+    cmp cx, 15
+    jae .arg_done
+    mov [bx], di
+    add bx, 2
+    inc cx
+.arg_tok:
+    mov al, [si]
+    test al, al
+    jz .arg_endtok
+    cmp al, ' '
+    je .arg_endtok
+    cmp al, 9
+    je .arg_endtok
+    mov [di], al
+    inc si
+    inc di
+    jmp .arg_tok
+.arg_endtok:
+    mov byte [di], 0
+    inc di
+    jmp .arg_skip
+.arg_ws:
+    inc si
+    jmp .arg_skip
+.arg_done:
+    mov word [bx], 0        ; argv[argc] = NULL
+    mov ax, _crt_argv
+    push ax
+    push cx
     call _main
+    add sp, 4
     mov ah, 0x00        ; SYS_EXIT (AL = return code)
     int 0x21
 .hang:
     hlt
     jmp .hang
+
+section .bss
+_crt_arg0:   resb 2
+_crt_argv:   resw 16
+_crt_argbuf: resb 128

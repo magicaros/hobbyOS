@@ -13,15 +13,23 @@
 #define MK_FP(seg, off) ((void __far *)((uint32_t)(uint16_t)(seg) << 16 | (uint16_t)(off)))
 #define app_main main
 
+#ifndef _HOBBYOS_STDINT_TYPES
+#define _HOBBYOS_STDINT_TYPES
 typedef unsigned char  uint8_t;
 typedef signed char    int8_t;
 typedef unsigned int   uint16_t;
 typedef int            int16_t;
 typedef unsigned long  uint32_t;
 typedef long           int32_t;
+#endif
+#ifndef _HOBBYOS_SIZE_T
+#define _HOBBYOS_SIZE_T
 typedef unsigned int   size_t;
+#endif
 
+#ifndef NULL
 #define NULL 0
+#endif
 
 /* CPU & Video Types */
 #define CPU_TYPE_8088      0

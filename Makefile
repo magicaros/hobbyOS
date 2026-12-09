@@ -10,7 +10,7 @@ CFLAGS := -0 -fpi87 -ms -s -os -zl -ecc -zq -Iinclude -Ibuild
 CFLAGS_MM := -0 -fpi87 -mm -s -os -zl -ecc -zq -zm -Iinclude -Ibuild
 
 KERNEL_OBJS := build/entry.obj build/console.obj build/gfx.obj build/kbd.obj build/mouse.obj build/sound.obj build/mem.obj build/ems.obj build/xms.obj build/fat16.obj build/syscall.obj build/main.obj
-USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/ar.exe build/ld.exe build/cc.exe build/debug.bin build/tetris.bin build/pacman.bin
+USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/asm80.exe build/ar.exe build/ld.exe build/cc.exe build/debug.bin build/tetris.bin build/pacman.bin
 KEYMAPS     := build/us.map build/fr.map build/be.map
 
 all: $(IMG)
@@ -60,11 +60,14 @@ build/%.uobj_mm: user/%.c include/hobbyos.h
 	mkdir -p build
 	wcc $(CFLAGS_MM) $< -fo=$@
 
-build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm build/ar.uobj_mm build/ld.uobj_mm: user/asm.h
+build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm build/asm80_enc.uobj_mm build/ar.uobj_mm build/ld.uobj_mm: user/asm.h
 build/cc.uobj_mm build/cc_lex.uobj_mm build/cc_parse.uobj_mm build/cc_x86.uobj_mm: user/cc.h
 
 build/asm.exe: build/crt0_mz.obj build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm
 	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm }
+
+build/asm80.exe: build/crt0_mz.obj build/asm.uobj_mm build/asm_expr.uobj_mm build/asm80_enc.uobj_mm
+	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/asm.uobj_mm build/asm_expr.uobj_mm build/asm80_enc.uobj_mm }
 
 build/cc.exe: build/crt0_mz.obj build/cc.uobj_mm build/cc_lex.uobj_mm build/cc_parse.uobj_mm build/cc_x86.uobj_mm
 	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/cc.uobj_mm build/cc_lex.uobj_mm build/cc_parse.uobj_mm build/cc_x86.uobj_mm }
@@ -72,6 +75,14 @@ build/cc.exe: build/crt0_mz.obj build/cc.uobj_mm build/cc_lex.uobj_mm build/cc_p
 build/asm_host: user/asm.h user/asm.c user/asm_expr.c user/asm_enc.c tools/asm_host_shim/hobbyos.h tools/asm_host_shim/host_main.c
 	mkdir -p build
 	gcc -O2 -Itools/asm_host_shim -Iuser user/asm.c user/asm_expr.c user/asm_enc.c tools/asm_host_shim/host_main.c -o $@
+
+build/asm80_host: user/asm.h user/asm.c user/asm_expr.c user/asm80_enc.c tools/asm_host_shim/hobbyos.h tools/asm_host_shim/host_main.c
+	mkdir -p build
+	gcc -O2 -Itools/asm_host_shim -Iuser user/asm.c user/asm_expr.c user/asm80_enc.c tools/asm_host_shim/host_main.c -o $@
+
+build/cc_host: user/cc.h user/cc.c user/cc_lex.c user/cc_parse.c user/cc_x86.c tools/asm_host_shim/hobbyos.h tools/asm_host_shim/host_main.c
+	mkdir -p build
+	gcc -O2 -Itools/asm_host_shim -Iuser -DHOBBYOS_HOST_SHIM user/cc.c user/cc_lex.c user/cc_parse.c user/cc_x86.c tools/asm_host_shim/host_main.c -o $@
 
 build/lib_crt0.o: lib/crt0.asm build/asm_host
 	./build/asm_host -f obj $< -o $@
@@ -90,6 +101,26 @@ build/rt86.lib: lib/rt86.asm build/asm_host tools/hlib.py
 
 build/rt86_mm.lib: lib/rt86.asm build/asm_host tools/hlib.py
 	python3 tools/hlib.py build-lib-mm ./build/asm_host $< build/rt86_mm_objs $@
+
+LIBC_MODS := ctype string stdlib malloc con_io printf fprintf stdio sys_con sys_heap sys_file
+LIBC_SRCS := $(addprefix libc/,$(addsuffix .c,$(LIBC_MODS)))
+LIBC_HDRS := $(wildcard libc/inc/*.h) lib/hobbyos.h
+
+build/libc.lib: $(LIBC_SRCS) $(LIBC_HDRS) build/cc_host build/asm_host tools/hlib.py
+	mkdir -p build/libc_objs
+	@for m in $(LIBC_MODS); do \
+		./build/cc_host -S -I libc/inc libc/$$m.c -o build/libc_objs/$$m.asm || exit 1; \
+		./build/asm_host -O -f obj build/libc_objs/$$m.asm -o build/libc_objs/$$m.o || exit 1; \
+	done
+	python3 tools/hlib.py pack $@ $(addprefix build/libc_objs/,$(addsuffix .o,$(LIBC_MODS)))
+
+build/libc_mm.lib: $(LIBC_SRCS) $(LIBC_HDRS) build/cc_host build/asm_host tools/hlib.py
+	mkdir -p build/libc_mm_objs
+	@for m in $(LIBC_MODS); do \
+		./build/cc_host -mm -S -I libc/inc libc/$$m.c -o build/libc_mm_objs/$$m.asm || exit 1; \
+		./build/asm_host -O -f obj build/libc_mm_objs/$$m.asm -o build/libc_mm_objs/$$m.o || exit 1; \
+	done
+	python3 tools/hlib.py pack $@ $(addprefix build/libc_mm_objs/,$(addsuffix .o,$(LIBC_MODS)))
 
 build/%.exe: build/crt0_mz.obj build/%.uobj_mm
 	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/$*.uobj_mm }
@@ -164,7 +195,7 @@ build/sample.vga: tools/gen_vga.py
 	mkdir -p build
 	python3 tools/gen_vga.py $@
 
-$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm build/lib_crt0.o build/lib_crt0_mm.o build/libos.lib build/libos_mm.lib build/rt86.lib build/rt86_mm.lib lib/hobbyos.h user/asm.h $(wildcard c/*.c) user/volume.c user/keyb.c user/ar.c user/ld.c user/asm.c user/asm_expr.c user/asm_enc.c user/cc.h user/cc.c user/cc_lex.c user/cc_parse.c user/cc_x86.c user/tchain_build.sh
+$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm build/lib_crt0.o build/lib_crt0_mm.o build/libos.lib build/libos_mm.lib build/rt86.lib build/rt86_mm.lib build/libc.lib build/libc_mm.lib $(LIBC_HDRS) user/asm.h $(wildcard c/*.c) user/volume.c user/keyb.c user/ar.c user/ld.c user/asm.c user/asm_expr.c user/asm_enc.c user/cc.h user/cc.c user/cc_lex.c user/cc_parse.c user/cc_x86.c user/tchain_build.sh
 	dd if=/dev/zero of=$@ bs=512 count=20808 status=none
 	/usr/sbin/mkfs.fat -a -F 16 -s 4 -R 1 -f 2 -r 512 -g 4/17 -M 0xF8 -D 0x80 -n "HOBBYOS" $@ >/dev/null
 	python3 tools/fat16.py $@ build/boot.bin \
@@ -194,14 +225,25 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		build/cpm.bin:/BIN/CPM.BIN \
 		build/basic.exe:/BIN/BASIC.EXE \
 		build/asm.exe:/BIN/ASM.EXE \
+		build/asm80.exe:/BIN/ASM80.EXE \
 		build/ar.exe:/BIN/AR.EXE \
 		build/ld.exe:/BIN/LD.EXE \
 		build/cc.exe:/BIN/CC.EXE \
 		build/debug.bin:/BIN/DEBUG.BIN \
 		lib/hobbyos.h:/INC/HOBBYOS.H \
 		user/asm.h:/INC/ASM.H \
+		libc/inc/stddef.h:/INC/STDDEF.H \
+		libc/inc/stdint.h:/INC/STDINT.H \
+		libc/inc/stdbool.h:/INC/STDBOOL.H \
+		libc/inc/stdarg.h:/INC/STDARG.H \
+		libc/inc/ctype.h:/INC/CTYPE.H \
+		libc/inc/string.h:/INC/STRING.H \
+		libc/inc/stdlib.h:/INC/STDLIB.H \
+		libc/inc/stdio.h:/INC/STDIO.H \
 		build/lib_crt0.o:/LIB/CRT0.O \
 		build/lib_crt0_mm.o:/LIB/CRT0_MM.O \
+		build/libc.lib:/LIB/LIBC.LIB \
+		build/libc_mm.lib:/LIB/LIBC_MM.LIB \
 		build/libos.lib:/LIB/LIBOS.LIB \
 		build/libos_mm.lib:/LIB/LIBOS_MM.LIB \
 		build/rt86.lib:/LIB/RT86.LIB \
@@ -212,10 +254,12 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		c/p2main.c:/SRC/C/P2MAIN.C \
 		c/p2btest.c:/SRC/C/P2BTEST.C \
 		c/fartest.c:/SRC/C/FARTEST.C \
+		c/libctest.c:/SRC/C/LIBCTEST.C \
 		user/keyb.c:/SRC/C/KEYB.C \
 		user/volume.c:/SRC/C/VOLUME.C \
 		asm/defs.inc:/SRC/ASM/DEFS.INC \
 		asm/hello.asm:/SRC/ASM/HELLO.ASM \
+		asm/hello80.asm:/SRC/ASM/HELLO80.ASM \
 		asm/objtest.asm:/SRC/ASM/OBJTEST.ASM \
 		asm/linklib.asm:/SRC/ASM/LINKLIB.ASM \
 		asm/linkmain.asm:/SRC/ASM/LINKMAIN.ASM \
