@@ -223,6 +223,108 @@ static int try_const_peephole(int16_t val, uint8_t nop) {
     return 0;
 }
 
+static uint16_t try_direct_store(uint16_t i, uint16_t rem) {
+    cc_ir_t ins = g_cc.ir[i];
+    if (ins.op == IR_CONST && rem >= 3u && g_cc.ir[i + 2u].op == IR_POP) {
+        uint8_t sop = g_cc.ir[i + 1u].op;
+        int16_t arg = g_cc.ir[i + 1u].arg;
+        if (sop == IR_STORE_LOCAL16 || sop == IR_STORE_LOCAL8) {
+            asm_out_puts(sop == IR_STORE_LOCAL16 ? "    mov word " : "    mov byte ");
+            emit_bp_ref(arg); asm_out_puts(", ");
+            asm_out_int(sop == IR_STORE_LOCAL16 ? ins.arg : (int16_t)(uint8_t)ins.arg);
+            asm_out_putc('\n');
+            return 3u;
+        }
+        if (sop == IR_STORE_GLOBAL16 || sop == IR_STORE_GLOBAL8) {
+            asm_out_puts(sop == IR_STORE_GLOBAL16 ? "    mov word [_" : "    mov byte [_");
+            asm_out_putsf(g_cc.gsyms[arg].name);
+            asm_out_puts("], ");
+            asm_out_int(sop == IR_STORE_GLOBAL16 ? ins.arg : (int16_t)(uint8_t)ins.arg);
+            asm_out_putc('\n');
+            return 3u;
+        }
+    }
+    if (ins.op == IR_STORE_LOCAL8 || ins.op == IR_STORE_LOCAL16) {
+        int drop = (rem >= 2u && g_cc.ir[i + 1u].op == IR_POP);
+        asm_out_puts("    pop ax\n    mov ");
+        emit_bp_ref(ins.arg);
+        asm_out_puts(ins.op == IR_STORE_LOCAL8 ? ", al\n" : ", ax\n");
+        if (!drop) asm_out_puts("    push ax\n");
+        return drop ? 2u : 1u;
+    }
+    if (ins.op == IR_STORE_LOCAL32) {
+        int drop = (rem >= 2u && g_cc.ir[i + 1u].op == IR_POP32);
+        asm_out_puts("    pop ax\n    pop dx\n    mov ");
+        emit_bp_ref(ins.arg); asm_out_puts(", ax\n    mov ");
+        emit_bp_ref((int16_t)(ins.arg + 2)); asm_out_puts(", dx\n");
+        if (!drop) asm_out_puts("    push dx\n    push ax\n");
+        return drop ? 2u : 1u;
+    }
+    if (ins.op == IR_STORE_GLOBAL8 || ins.op == IR_STORE_GLOBAL16) {
+        int drop = (rem >= 2u && g_cc.ir[i + 1u].op == IR_POP);
+        asm_out_puts("    pop ax\n    mov [_");
+        asm_out_putsf(g_cc.gsyms[ins.arg].name);
+        asm_out_puts(ins.op == IR_STORE_GLOBAL8 ? "], al\n" : "], ax\n");
+        if (!drop) asm_out_puts("    push ax\n");
+        return drop ? 2u : 1u;
+    }
+    if (ins.op == IR_STORE_GLOBAL32) {
+        int drop = (rem >= 2u && g_cc.ir[i + 1u].op == IR_POP32);
+        asm_out_puts("    pop ax\n    pop dx\n    mov [_");
+        asm_out_putsf(g_cc.gsyms[ins.arg].name);
+        asm_out_puts("], ax\n    mov [_");
+        asm_out_putsf(g_cc.gsyms[ins.arg].name);
+        asm_out_puts(" + 2], dx\n");
+        if (!drop) asm_out_puts("    push dx\n    push ax\n");
+        return drop ? 2u : 1u;
+    }
+    return 0;
+}
+
+static uint16_t try_field_load(uint16_t i, uint16_t rem) {
+    int16_t off;
+    uint8_t aop, lop;
+    if (rem < 3u || g_cc.ir[i].op != IR_CONST || g_cc.ir[i].arg < 0) return 0;
+    off = g_cc.ir[i].arg;
+    aop = g_cc.ir[i + 1u].op;
+    lop = g_cc.ir[i + 2u].op;
+    if (aop == IR_ADD && (lop == IR_LOAD8 || lop == IR_LOADU8 || lop == IR_LOAD16 || lop == IR_LOAD32)) {
+        asm_out_puts("    pop bx\n");
+        if (lop == IR_LOAD32) {
+            asm_out_puts("    mov ax, [bx + "); asm_out_int((int16_t)(off + 2));
+            asm_out_puts("]\n    push ax\n    mov ax, [bx");
+            if (off > 0) { asm_out_puts(" + "); asm_out_int(off); }
+            asm_out_puts("]\n    push ax\n");
+            return 3u;
+        }
+        asm_out_puts(lop == IR_LOAD16 ? "    mov ax, [bx" : "    mov al, [bx");
+        if (off > 0) { asm_out_puts(" + "); asm_out_int(off); }
+        asm_out_puts("]\n");
+        if (lop == IR_LOAD8)       asm_out_puts("    cbw\n");
+        else if (lop == IR_LOADU8) asm_out_puts("    xor ah, ah\n");
+        asm_out_puts("    push ax\n");
+        return 3u;
+    }
+    if (aop == IR_FADD_OFF && (lop == IR_FLOAD8 || lop == IR_FLOADU8 || lop == IR_FLOAD16 || lop == IR_FLOAD32)) {
+        asm_out_puts("    pop bx\n    pop es\n");
+        if (lop == IR_FLOAD32) {
+            asm_out_puts("    mov ax, [es:bx + "); asm_out_int((int16_t)(off + 2));
+            asm_out_puts("]\n    push ax\n    mov ax, [es:bx");
+            if (off > 0) { asm_out_puts(" + "); asm_out_int(off); }
+            asm_out_puts("]\n    push ax\n");
+            return 3u;
+        }
+        asm_out_puts(lop == IR_FLOAD16 ? "    mov ax, [es:bx" : "    mov al, [es:bx");
+        if (off > 0) { asm_out_puts(" + "); asm_out_int(off); }
+        asm_out_puts("]\n");
+        if (lop == IR_FLOAD8)       asm_out_puts("    cbw\n");
+        else if (lop == IR_FLOADU8) asm_out_puts("    xor ah, ah\n");
+        asm_out_puts("    push ax\n");
+        return 3u;
+    }
+    return 0;
+}
+
 void cc_x86_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes) {
     uint16_t i;
     uint16_t fid = ++s_func_id;
@@ -505,6 +607,22 @@ void cc_x86_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes)
                 asm_out_puts("    mov ax, "); emit_bp_ref((int16_t)(ins.arg + 2)); asm_out_puts("\n    push ax\n");
                 asm_out_puts("    mov ax, "); emit_bp_ref(ins.arg); asm_out_puts("\n    push ax\n");
                 i++;
+                continue;
+            }
+        }
+        /* Peephole 2a: Direct local/global store & const-to-local/global store */
+        {
+            uint16_t consumed = try_direct_store(i, rem);
+            if (consumed > 0) {
+                i = (uint16_t)(i + consumed - 1u);
+                continue;
+            }
+        }
+        /* Peephole 2b: Struct field offset load [bx + off] / [es:bx + off] */
+        if (ins.op == IR_CONST) {
+            uint16_t consumed = try_field_load(i, rem);
+            if (consumed > 0) {
+                i = (uint16_t)(i + consumed - 1u);
                 continue;
             }
         }

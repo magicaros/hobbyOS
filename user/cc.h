@@ -201,7 +201,13 @@ enum {
     IR_FADD_OFF,     /* pop delta16, pop off, pop seg; push seg; push (off + delta16) */
     IR_FSUB_OFF,     /* pop delta16, pop off, pop seg; push seg; push (off - delta16) */
     IR_COPY,         /* copy arg bytes from src addr (top) to dst addr (below); arg2: bit0=src_far, bit1=dst_far */
-    IR_PUSH_STRUCT   /* pop src addr (arg2=src_far), push ((arg+1)&~1) bytes onto stack */
+    IR_PUSH_STRUCT,  /* pop src addr (arg2=src_far), push ((arg+1)&~1) bytes onto stack */
+    IR_STORE_LOCAL8, /* store byte TOS into [bp + arg], leave TOS */
+    IR_STORE_LOCAL16,/* store word TOS into [bp + arg], leave TOS */
+    IR_STORE_LOCAL32,/* store 32-bit TOS into [bp + arg], leave TOS */
+    IR_STORE_GLOBAL8,/* store byte TOS into [_gsym[arg]], leave TOS */
+    IR_STORE_GLOBAL16,/* store word TOS into [_gsym[arg]], leave TOS */
+    IR_STORE_GLOBAL32 /* store 32-bit TOS into [_gsym[arg]], leave TOS */
 };
 
 typedef struct {

@@ -92,8 +92,8 @@ static uint16_t s_out_pos;
 static uint32_t s_out_off;
 static int      s_out_started;
 
-static char     s_prev_line[LINE_BUF_SZ];
-static int      s_has_prev;
+static char     s_q[3][LINE_BUF_SZ];
+static int      s_qlen;
 static char     s_cur_line[LINE_BUF_SZ];
 static uint16_t s_cur_len;
 
@@ -129,6 +129,83 @@ static int is_jmp_to_label(const char *jmp_line, const char *lbl_line) {
     return (lbl_line[i] == ':' && lbl_line[i + 1] == '\n');
 }
 
+static int starts_with(const char *s, const char *pfx) {
+    while (*pfx) {
+        if (*s++ != *pfx++) return 0;
+    }
+    return 1;
+}
+
+static void asm_peephole_reduce(void) {
+    int changed = 1;
+    while (changed) {
+        changed = 0;
+        /* 2-line rules on top pair q[n-2], q[n-1] */
+        if (s_qlen >= 2) {
+            char *a = s_q[s_qlen - 2];
+            char *b = s_q[s_qlen - 1];
+            if (cc_strcmp(a, "    push ax\n") == 0) {
+                if (cc_strcmp(b, "    pop ax\n") == 0 ||
+                    cc_strcmp(b, "    add sp, 2\n") == 0) {
+                    s_qlen -= 2;
+                    changed = 1;
+                    continue;
+                }
+                if (cc_strcmp(b, "    pop bx\n") == 0) {
+                    cc_strcpy(a, "    mov bx, ax\n", LINE_BUF_SZ);
+                    s_qlen--;
+                    changed = 1;
+                    continue;
+                }
+                if (cc_strcmp(b, "    pop cx\n") == 0) {
+                    cc_strcpy(a, "    mov cx, ax\n", LINE_BUF_SZ);
+                    s_qlen--;
+                    changed = 1;
+                    continue;
+                }
+            }
+            if (is_jmp_to_label(a, b)) {
+                cc_strcpy(a, b, LINE_BUF_SZ);
+                s_qlen--;
+                changed = 1;
+                continue;
+            }
+        }
+        /* 3-line rules on q[0], q[1], q[2] */
+        if (s_qlen == 3) {
+            if (cc_strcmp(s_q[0], "    mov bx, ax\n") == 0 &&
+                cc_strcmp(s_q[1], "    pop ax\n") == 0 &&
+                (cc_strcmp(s_q[2], "    add ax, bx\n") == 0 ||
+                 cc_strcmp(s_q[2], "    and ax, bx\n") == 0 ||
+                 cc_strcmp(s_q[2], "    or ax, bx\n") == 0 ||
+                 cc_strcmp(s_q[2], "    xor ax, bx\n") == 0)) {
+                cc_strcpy(s_q[0], "    pop bx\n", LINE_BUF_SZ);
+                cc_strcpy(s_q[1], s_q[2], LINE_BUF_SZ);
+                s_qlen = 2;
+                changed = 1;
+                continue;
+            }
+            if (cc_strcmp(s_q[0], "    pop bx\n") == 0 &&
+                cc_strcmp(s_q[1], "    add ax, bx\n") == 0 &&
+                cc_strcmp(s_q[2], "    mov bx, ax\n") == 0) {
+                cc_strcpy(s_q[1], "    add bx, ax\n", LINE_BUF_SZ);
+                s_qlen = 2;
+                changed = 1;
+                continue;
+            }
+            if ((starts_with(s_q[0], "    mov ax, ") || starts_with(s_q[0], "    lea ax, ")) &&
+                (cc_strcmp(s_q[1], "    mov bx, ax\n") == 0 || cc_strcmp(s_q[1], "    mov cx, ax\n") == 0) &&
+                cc_strcmp(s_q[2], "    pop ax\n") == 0) {
+                s_q[0][8] = s_q[1][8]; /* 'b' or 'c' */
+                cc_strcpy(s_q[1], s_q[2], LINE_BUF_SZ);
+                s_qlen = 2;
+                changed = 1;
+                continue;
+            }
+        }
+    }
+}
+
 static void asm_emit_line(const char *line) {
     /* Drop no-op add/sub 0 */
     if (cc_strcmp(line, "    add ax, 0\n") == 0 ||
@@ -136,31 +213,14 @@ static void asm_emit_line(const char *line) {
         return;
     }
 
-    if (s_has_prev) {
-        if (cc_strcmp(s_prev_line, "    push ax\n") == 0) {
-            if (cc_strcmp(line, "    pop ax\n") == 0 ||
-                cc_strcmp(line, "    add sp, 2\n") == 0) {
-                s_has_prev = 0;
-                return;
-            }
-            if (cc_strcmp(line, "    pop bx\n") == 0) {
-                cc_strcpy(s_prev_line, "    mov bx, ax\n", LINE_BUF_SZ);
-                return;
-            }
-            if (cc_strcmp(line, "    pop cx\n") == 0) {
-                cc_strcpy(s_prev_line, "    mov cx, ax\n", LINE_BUF_SZ);
-                return;
-            }
-        }
-        if (is_jmp_to_label(s_prev_line, line)) {
-            cc_strcpy(s_prev_line, line, LINE_BUF_SZ);
-            return;
-        }
-        asm_raw_puts(s_prev_line);
+    if (s_qlen == 3) {
+        asm_raw_puts(s_q[0]);
+        cc_strcpy(s_q[0], s_q[1], LINE_BUF_SZ);
+        cc_strcpy(s_q[1], s_q[2], LINE_BUF_SZ);
+        s_qlen = 2;
     }
-
-    cc_strcpy(s_prev_line, line, LINE_BUF_SZ);
-    s_has_prev = 1;
+    cc_strcpy(s_q[s_qlen++], line, LINE_BUF_SZ);
+    asm_peephole_reduce();
 }
 
 void asm_out_open(const char *path) {
@@ -168,20 +228,21 @@ void asm_out_open(const char *path) {
     s_out_pos = 0;
     s_out_off = 0;
     s_out_started = 0;
-    s_has_prev = 0;
+    s_qlen = 0;
     s_cur_len = 0;
 }
 
 void asm_out_close(void) {
+    int i;
     if (s_cur_len > 0) {
         s_cur_line[s_cur_len] = '\0';
         asm_emit_line(s_cur_line);
         s_cur_len = 0;
     }
-    if (s_has_prev) {
-        asm_raw_puts(s_prev_line);
-        s_has_prev = 0;
+    for (i = 0; i < s_qlen; i++) {
+        asm_raw_puts(s_q[i]);
     }
+    s_qlen = 0;
     asm_out_flush();
 }
 

@@ -1645,12 +1645,28 @@ static cc_val_t parse_cond(void) {
 }
 
 static cc_val_t parse_assign(void) {
+    uint16_t lhs_start = g_cc.ir_count;
     cc_val_t l = parse_cond();
     uint8_t op = g_cc.tok;
 
     if (op == TK_ASSIGN) {
         cc_val_t r;
+        int direct_kind = 0; /* 1 = local, 2 = global */
+        int16_t direct_arg = 0;
         if (!l.is_lval) cc_error("Assignment target must be an lvalue");
+        if (!l.is_far_lval &&
+            !(l.type.base == TY_STRUCT && l.type.ptr_depth == 0 && l.type.array_len == 0) &&
+            g_cc.ir_count == (uint16_t)(lhs_start + 1u)) {
+            if (g_cc.ir[lhs_start].op == IR_ADDR_LOCAL) {
+                direct_kind = 1;
+                direct_arg  = g_cc.ir[lhs_start].arg;
+                g_cc.ir_count = lhs_start;
+            } else if (g_cc.ir[lhs_start].op == IR_ADDR_GLOBAL) {
+                direct_kind = 2;
+                direct_arg  = g_cc.ir[lhs_start].arg;
+                g_cc.ir_count = lhs_start;
+            }
+        }
         cc_lex_next();
         r = parse_assign();
         if (l.type.base == TY_STRUCT && l.type.ptr_depth == 0 && l.type.array_len == 0) {
@@ -1662,7 +1678,17 @@ static cc_val_t parse_assign(void) {
         }
         val_to_rval(&r);
         coerce_val(&r, l.type);
-        emit_store_lval(l.type, l.is_far_lval);
+        if (direct_kind == 1) {
+            if (is_byte_scalar(l.type))     emit_ir(IR_STORE_LOCAL8, direct_arg, 0);
+            else if (cc_type_is_32(l.type)) emit_ir(IR_STORE_LOCAL32, direct_arg, 0);
+            else                            emit_ir(IR_STORE_LOCAL16, direct_arg, 0);
+        } else if (direct_kind == 2) {
+            if (is_byte_scalar(l.type))     emit_ir(IR_STORE_GLOBAL8, direct_arg, 0);
+            else if (cc_type_is_32(l.type)) emit_ir(IR_STORE_GLOBAL32, direct_arg, 0);
+            else                            emit_ir(IR_STORE_GLOBAL16, direct_arg, 0);
+        } else {
+            emit_store_lval(l.type, l.is_far_lval);
+        }
         l.is_lval     = 0;
         l.is_far_lval = 0;
         return l;

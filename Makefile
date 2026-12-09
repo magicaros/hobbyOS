@@ -10,7 +10,7 @@ CFLAGS := -0 -fpi87 -ms -s -os -zl -ecc -zq -Iinclude -Ibuild
 CFLAGS_MM := -0 -fpi87 -mm -s -os -zl -ecc -zq -zm -Iinclude -Ibuild
 
 KERNEL_OBJS := build/entry.obj build/console.obj build/gfx.obj build/kbd.obj build/mouse.obj build/sound.obj build/mem.obj build/ems.obj build/xms.obj build/fat16.obj build/syscall.obj build/main.obj
-USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/ar.exe build/ld.exe build/cc.exe build/tetris.bin build/pacman.bin
+USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/ar.exe build/ld.exe build/cc.exe build/debug.bin build/tetris.bin build/pacman.bin
 KEYMAPS     := build/us.map build/fr.map build/be.map
 
 all: $(IMG)
@@ -101,6 +101,13 @@ build/cpm_v20.obj: user/cpm_v20.asm
 build/cpm.bin: build/crt0.obj build/cpm.uobj build/cpm_v20.obj
 	wlink format raw bin name $@ file { build/crt0.obj build/cpm.uobj build/cpm_v20.obj } order clname CODE clname CONST clname DATA clname BSS clname END
 
+build/debug_stub.obj: user/debug_stub.asm
+	mkdir -p build
+	nasm -f obj $< -o $@
+
+build/debug.bin: build/crt0.obj build/debug.uobj build/debug_dis.uobj build/debug_stub.obj
+	wlink format raw bin name $@ file { build/crt0.obj build/debug.uobj build/debug_dis.uobj build/debug_stub.obj } order clname CODE clname CONST clname DATA clname BSS clname END
+
 build/test80.com: tools/gen_test80.py
 	mkdir -p build
 	python3 tools/gen_test80.py $@
@@ -190,6 +197,7 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		build/ar.exe:/BIN/AR.EXE \
 		build/ld.exe:/BIN/LD.EXE \
 		build/cc.exe:/BIN/CC.EXE \
+		build/debug.bin:/BIN/DEBUG.BIN \
 		lib/hobbyos.h:/INC/HOBBYOS.H \
 		user/asm.h:/INC/ASM.H \
 		build/lib_crt0.o:/LIB/CRT0.O \

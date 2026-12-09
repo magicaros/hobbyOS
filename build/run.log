@@ -1,5 +1,5 @@
 #
-# 86Box v7.0 logfile, created 2026/12/09 13:54:27
+# 86Box v7.0 logfile, created 2026/12/09 14:33:35
 #
 # Emulator path: /usr/local/bin/
 # Global configuration file: /home/magicben/.local/share/86Box/86box_global.cfg
@@ -41,8 +41,95 @@ Allocated 0.62 megabytes of large pages for RAM
 [SOUND] Yamaha YMF262 (OPL3) at 0x388 (18 channels stereo) ready
 [SOUND] Sound Blaster 16 (CT1745 Mixer) detected at port 0220
 [EXEC] Running /BIN/HELLO.BIN...
-[EXEC] /BIN/HELLO.BIN exited with code 4294967295
-FARTEST: ALL 5 __FAR TESTS PASSED!
+[USER APP] HELLO.BIN running in user segment via INT 0x21!
+[USER APP] Args: boot-self-test
+[USER APP] CPU detected via INT 0x21: Intel 8088
+[USER APP] Video detected via INT 0x21: IBM CGA (Color 80x25, 0xB800)
+[USER APP] MCB alloc/resize/realloc/free verified OK (HELLO.BIN shrunk to 526 paras)
+[USER APP] EMS alloc/map/free verified OK
+[USER APP] Keymaps (US/FR/BE) & IRQ1 state verified OK
+[USER APP] Break mode syscall (normal/raw) verified OK
+[USER APP] INT 0x33 Mouse driver active (no mouse hardware)
+[USER APP] Sound subsystem verified OK: Yamaha YMF262 (OPL3) + Sound Blaster 16 (CT1745 Mixer)
+[USER APP] Wrote & appended /DOCS/NOTES.TXT OK
+[USER APP] Read back /DOCS/NOTES.TXT: "Line 1 from user-space app
+Line 2 appended via SYS_FILE_APPEND
+"
+[USER APP] AmigaDOS device paths (SYS: & HD0A:) verified OK
+[USER APP] RAM disk multi-cluster subdirectory (25 files in RAM:/TESTDIR) verified OK
+[USER APP] FAT16 Root Directory:
+  - KERNEL.BIN (49295 bytes)
+  - BIN/ <DIR>
+  - INC/ <DIR>
+  - LIB/ <DIR>
+  - SRC/ <DIR>
+  - BASIC/ <DIR>
+  - GAMES/ <DIR>
+  - PICS/ <DIR>
+  - MODELS/ <DIR>
+  - MUSIC/ <DIR>
+  - BOOT.SH (215 bytes)
+  - KEYMAPS/ <DIR>
+  - TEST.DBG (60 bytes)
+  - DOCS/ <DIR>
+[EXEC] /BIN/HELLO.BIN exited with code 0
+Linked 5 obj(s) -> /H.EXE (MZ EXE, .text=161 .data=68 .bss=0 entry=0000:0000 mzrels=0)
+=== LAUNCHING DEBUG ===
+Loaded MZ EXE /H.EXE at 0BAD:0000 (CS:IP=0BAD:0000 rels=0)
+Loaded 5 symbols from /H.MAP
+-r
+AX=0000  BX=0000  CX=0000  DX=0000  SP=1044  BP=0000  SI=0000  DI=0000
+DS=0B9D  ES=0B9D  SS=0BB8  CS=0BAD  IP=0000   NV UP EI PL NZ NA PO NC
+0BAD:0000 FC            cld  ; _start
+-map
+0BAD:0000  _start
+0BAD:0042  _main
+0BAD:0070  _os_puts
+0BAD:007C  _os_mem_avail
+0BAD:0081  _os_print_uint
+-u _main l 14
+_main:
+0BAD:0042 55            push bp  ; _main
+0BAD:0043 89E5          mov bp, sp  ; _main+0001
+0BAD:0045 B80000        mov ax, 0000  ; _main+0003
+0BAD:0048 50            push ax  ; _main+0006
+0BAD:0049 E82400        call 0070  ; _main+0007
+0BAD:004C 59            pop cx  ; _main+000A
+0BAD:004D B82700        mov ax, 0027  ; _main+000B
+0BAD:0050 50            push ax  ; _main+000E
+0BAD:0051 E81C00        call 0070  ; _main+000F
+0BAD:0054 59            pop cx  ; _main+0012
+0BAD:0055 E82400        call 007C  ; _main+0013
+-g _main
+AX=0BB8  BX=0BAD  CX=0000  DX=0000  SP=1042  BP=0000  SI=0081  DI=0044
+DS=0BB8  ES=0BB8  SS=0BB8  CS=0BAD  IP=0042   NV UP EI PL ZR NA PE NC
+0BAD:0042 55            push bp  ; _main
+-t 2
+AX=0BB8  BX=0BAD  CX=0000  DX=0000  SP=1040  BP=0000  SI=0081  DI=0044
+DS=0BB8  ES=0BB8  SS=0BB8  CS=0BAD  IP=0043   NV UP EI PL ZR NA PE NC
+0BAD:0043 89E5          mov bp, sp  ; _main+0001
+AX=0BB8  BX=0BAD  CX=0000  DX=0000  SP=1040  BP=1040  SI=0081  DI=0044
+DS=0BB8  ES=0BB8  SS=0BB8  CS=0BAD  IP=0045   NV UP EI PL ZR NA PE NC
+0BAD:0045 B80000        mov ax, 0000  ; _main+0003
+-p 3
+AX=0000  BX=0BAD  CX=0000  DX=0000  SP=1040  BP=1040  SI=0081  DI=0044
+DS=0BB8  ES=0BB8  SS=0BB8  CS=0BAD  IP=0048   NV UP EI PL ZR NA PE NC
+0BAD:0048 50            push ax  ; _main+0006
+AX=0000  BX=0BAD  CX=0000  DX=0000  SP=103E  BP=1040  SI=0081  DI=0044
+DS=0BB8  ES=0BB8  SS=0BB8  CS=0BAD  IP=0049   NV UP EI PL ZR NA PE NC
+0BAD:0049 E82400        call 0070  ; _main+0007
+Hello from native hobbyOS C (CC.EXE)!
+AX=0200  BX=0000  CX=0000  DX=0000  SP=103E  BP=1040  SI=0081  DI=0044
+DS=0BB8  ES=0BB8  SS=0BB8  CS=0BAD  IP=004C   NV UP EI PL ZR NA PE NC
+0BAD:004C 59            pop cx  ; _main+000A
+-g
+Free conventional RAM: 445 KB
+Program terminated normally (exit 0)
+-d 0040:006c l 4
+0040:006C  48 02 00 00            -                         I...
+-i 61
+48
+-q
 === DONE ===
 
 hobbyOS User-Space Shell (/BIN/SHELL.BIN). Type 'help' for commands.
