@@ -2407,7 +2407,8 @@ static void emit_global_stream_init(const char *name, uint8_t is_static, cc_type
  * Top-Level Translation Unit Parser
  * ========================================================================= */
 int cc_parse_translation_unit(void) {
-    cc_x86_emit_header();
+    if (g_cc.target_8080) cc_8080_emit_header();
+    else                  cc_x86_emit_header();
     cc_lex_next();
 
     while (g_cc.tok != TK_EOF && g_cc.errors < 25) {
@@ -2542,7 +2543,8 @@ int cc_parse_translation_unit(void) {
                 parse_block();
 
                 /* Emit function assembly immediately and reset local arenas */
-                cc_x86_emit_func(name, is_static, g_cc.local_bytes);
+                if (g_cc.target_8080) cc_8080_emit_func(name, is_static, g_cc.local_bytes);
+                else                  cc_x86_emit_func(name, is_static, g_cc.local_bytes);
                 g_cc.lsym_count = 0;
                 g_cc.ir_count   = 0;
                 break;

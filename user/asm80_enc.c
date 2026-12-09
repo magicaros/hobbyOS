@@ -64,9 +64,14 @@ static int lookup_op(const op80_t *tbl, const char *mn, uint8_t *out_op) {
 }
 
 static void trim_token(const char *src, char *dst, int max_len) {
-    int k = 0;
+    int k = 0, in_sq = 0, in_dq = 0;
     src = asm_skip_ws(src);
-    while (*src && k < max_len - 1) dst[k++] = *src++;
+    while (*src && k < max_len - 1) {
+        if (*src == '\'' && !in_dq) in_sq = !in_sq;
+        else if (*src == '"' && !in_sq) in_dq = !in_dq;
+        else if (*src == ';' && !in_sq && !in_dq) break;
+        dst[k++] = *src++;
+    }
     while (k > 0 && asm_is_space(dst[k - 1])) k--;
     dst[k] = '\0';
 }
@@ -77,12 +82,13 @@ static int split_two_ops(const char *args, char *op1, int m1, char *op2, int m2)
 
     op1[0] = '\0';
     op2[0] = '\0';
-    if (!*p) return 0;
+    if (!*p || *p == ';') return 0;
 
     while (*p) {
         if (*p == '\'' && !in_dq) in_sq = !in_sq;
         else if (*p == '"' && !in_sq) in_dq = !in_dq;
         else if (!in_sq && !in_dq) {
+            if (*p == ';') break;
             if (*p == '(') depth++;
             else if (*p == ')' && depth > 0) depth--;
             else if (*p == ',' && depth == 0) {

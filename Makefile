@@ -61,7 +61,7 @@ build/%.uobj_mm: user/%.c include/hobbyos.h
 	wcc $(CFLAGS_MM) $< -fo=$@
 
 build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm build/asm80_enc.uobj_mm build/ar.uobj_mm build/ld.uobj_mm: user/asm.h
-build/cc.uobj_mm build/cc_lex.uobj_mm build/cc_parse.uobj_mm build/cc_x86.uobj_mm: user/cc.h
+build/cc.uobj_mm build/cc_lex.uobj_mm build/cc_parse.uobj_mm build/cc_x86.uobj_mm build/cc_8080.uobj_mm: user/cc.h
 
 build/asm.exe: build/crt0_mz.obj build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm
 	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm }
@@ -69,8 +69,8 @@ build/asm.exe: build/crt0_mz.obj build/asm.uobj_mm build/asm_expr.uobj_mm build/
 build/asm80.exe: build/crt0_mz.obj build/asm.uobj_mm build/asm_expr.uobj_mm build/asm80_enc.uobj_mm
 	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/asm.uobj_mm build/asm_expr.uobj_mm build/asm80_enc.uobj_mm }
 
-build/cc.exe: build/crt0_mz.obj build/cc.uobj_mm build/cc_lex.uobj_mm build/cc_parse.uobj_mm build/cc_x86.uobj_mm
-	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/cc.uobj_mm build/cc_lex.uobj_mm build/cc_parse.uobj_mm build/cc_x86.uobj_mm }
+build/cc.exe: build/crt0_mz.obj build/cc.uobj_mm build/cc_lex.uobj_mm build/cc_parse.uobj_mm build/cc_x86.uobj_mm build/cc_8080.uobj_mm
+	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/cc.uobj_mm build/cc_lex.uobj_mm build/cc_parse.uobj_mm build/cc_x86.uobj_mm build/cc_8080.uobj_mm }
 
 build/asm_host: user/asm.h user/asm.c user/asm_expr.c user/asm_enc.c tools/asm_host_shim/hobbyos.h tools/asm_host_shim/host_main.c
 	mkdir -p build
@@ -80,15 +80,21 @@ build/asm80_host: user/asm.h user/asm.c user/asm_expr.c user/asm80_enc.c tools/a
 	mkdir -p build
 	gcc -O2 -Itools/asm_host_shim -Iuser user/asm.c user/asm_expr.c user/asm80_enc.c tools/asm_host_shim/host_main.c -o $@
 
-build/cc_host: user/cc.h user/cc.c user/cc_lex.c user/cc_parse.c user/cc_x86.c tools/asm_host_shim/hobbyos.h tools/asm_host_shim/host_main.c
+build/cc_host: user/cc.h user/cc.c user/cc_lex.c user/cc_parse.c user/cc_x86.c user/cc_8080.c tools/asm_host_shim/hobbyos.h tools/asm_host_shim/host_main.c
 	mkdir -p build
-	gcc -O2 -Itools/asm_host_shim -Iuser -DHOBBYOS_HOST_SHIM user/cc.c user/cc_lex.c user/cc_parse.c user/cc_x86.c tools/asm_host_shim/host_main.c -o $@
+	gcc -O2 -Itools/asm_host_shim -Iuser -DHOBBYOS_HOST_SHIM user/cc.c user/cc_lex.c user/cc_parse.c user/cc_x86.c user/cc_8080.c tools/asm_host_shim/host_main.c -o $@
 
 build/lib_crt0.o: lib/crt0.asm build/asm_host
 	./build/asm_host -f obj $< -o $@
 
 build/lib_crt0_mm.o: lib/crt0_mm.asm build/asm_host
 	./build/asm_host -f obj $< -o $@
+
+build/lib_crt0_cpm.o: lib/crt0_cpm.asm build/asm80_host
+	./build/asm80_host -f obj $< -o $@
+
+build/rt80.lib: lib/rt80.asm build/asm80_host tools/hlib.py
+	python3 tools/hlib.py build-lib ./build/asm80_host $< build/rt80_objs $@
 
 build/libos.lib: lib/libos.asm build/asm_host tools/hlib.py
 	python3 tools/hlib.py build-lib ./build/asm_host $< build/libos_objs $@
@@ -195,7 +201,7 @@ build/sample.vga: tools/gen_vga.py
 	mkdir -p build
 	python3 tools/gen_vga.py $@
 
-$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm build/lib_crt0.o build/lib_crt0_mm.o build/libos.lib build/libos_mm.lib build/rt86.lib build/rt86_mm.lib build/libc.lib build/libc_mm.lib $(LIBC_HDRS) user/asm.h $(wildcard c/*.c) user/volume.c user/keyb.c user/ar.c user/ld.c user/asm.c user/asm_expr.c user/asm_enc.c user/cc.h user/cc.c user/cc_lex.c user/cc_parse.c user/cc_x86.c user/tchain_build.sh
+$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm build/lib_crt0.o build/lib_crt0_mm.o build/lib_crt0_cpm.o build/libos.lib build/libos_mm.lib build/rt86.lib build/rt86_mm.lib build/rt80.lib build/libc.lib build/libc_mm.lib $(LIBC_HDRS) user/asm.h $(wildcard c/*.c) user/volume.c user/keyb.c user/ar.c user/ld.c user/asm.c user/asm_expr.c user/asm_enc.c user/cc.h user/cc.c user/cc_lex.c user/cc_parse.c user/cc_x86.c user/cc_8080.c user/tchain_build.sh
 	dd if=/dev/zero of=$@ bs=512 count=20808 status=none
 	/usr/sbin/mkfs.fat -a -F 16 -s 4 -R 1 -f 2 -r 512 -g 4/17 -M 0xF8 -D 0x80 -n "HOBBYOS" $@ >/dev/null
 	python3 tools/fat16.py $@ build/boot.bin \
@@ -242,12 +248,14 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		libc/inc/stdio.h:/INC/STDIO.H \
 		build/lib_crt0.o:/LIB/CRT0.O \
 		build/lib_crt0_mm.o:/LIB/CRT0_MM.O \
+		build/lib_crt0_cpm.o:/LIB/CRT0_CPM.O \
 		build/libc.lib:/LIB/LIBC.LIB \
 		build/libc_mm.lib:/LIB/LIBC_MM.LIB \
 		build/libos.lib:/LIB/LIBOS.LIB \
 		build/libos_mm.lib:/LIB/LIBOS_MM.LIB \
 		build/rt86.lib:/LIB/RT86.LIB \
 		build/rt86_mm.lib:/LIB/RT86_MM.LIB \
+		build/rt80.lib:/LIB/RT80.LIB \
 		c/hello.c:/SRC/C/HELLO.C \
 		c/ctest.c:/SRC/C/CTEST.C \
 		c/p2lib.c:/SRC/C/P2LIB.C \
@@ -276,6 +284,7 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		user/cc_lex.c:/SRC/TCHAIN/CC_LEX.C \
 		user/cc_parse.c:/SRC/TCHAIN/CC_PARSE.C \
 		user/cc_x86.c:/SRC/TCHAIN/CC_X86.C \
+		user/cc_8080.c:/SRC/TCHAIN/CC_8080.C \
 		user/tchain_build.sh:/SRC/TCHAIN/BUILD.SH \
 		build/tetris.bin:/BIN/TETRIS.BIN \
 		build/pacman.bin:/BIN/PACMAN.BIN \

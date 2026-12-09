@@ -50,11 +50,15 @@ rm CC_PARSE.ASM
 cc -v -mm -S CC_X86.C -o CC_X86.ASM
 asm -O0 -f obj CC_X86.ASM -o CC_X86.O
 rm CC_X86.ASM
-ld -v -f exe -s 8192 /LIB/CRT0_MM.O CC.O CC_LEX.O CC_PARSE.O CC_X86.O /LIB/LIBOS_MM.LIB /LIB/RT86_MM.LIB -o OUT/CC.EXE
+cc -v -mm -S CC_8080.C -o CC_8080.ASM
+asm -O0 -f obj CC_8080.ASM -o CC_8080.O
+rm CC_8080.ASM
+cc -v -mm CC.O CC_LEX.O CC_PARSE.O CC_X86.O CC_8080.O -o OUT/CC.EXE
 rm CC.O
 rm CC_LEX.O
 rm CC_PARSE.O
 rm CC_X86.O
+rm CC_8080.O
 
 echo === Toolchain build complete in /SRC/TCHAIN/OUT ===
 ls OUT

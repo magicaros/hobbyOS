@@ -1,5 +1,5 @@
 #
-# 86Box v7.0 logfile, created 2026/12/10 00:21:53
+# 86Box v7.0 logfile, created 2026/12/10 00:39:01
 #
 # Emulator path: /usr/local/bin/
 # Global configuration file: /home/magicben/.local/share/86Box/86box_global.cfg
@@ -41,38 +41,8 @@ Allocated 0.62 megabytes of large pages for RAM
 [SOUND] Yamaha YMF262 (OPL3) at 0x388 (18 channels stereo) ready
 [SOUND] Sound Blaster 16 (CT1745 Mixer) detected at port 0220
 [EXEC] Running /BIN/HELLO.BIN...
-[USER APP] HELLO.BIN running in user segment via INT 0x21!
-[USER APP] Args: boot-self-test
-[USER APP] CPU detected via INT 0x21: Intel 8088
-[USER APP] Video detected via INT 0x21: IBM CGA (Color 80x25, 0xB800)
-[USER APP] MCB alloc/resize/realloc/free verified OK (HELLO.BIN shrunk to 526 paras)
-[USER APP] EMS alloc/map/free verified OK
-[USER APP] Keymaps (US/FR/BE) & IRQ1 state verified OK
-[USER APP] Break mode syscall (normal/raw) verified OK
-[USER APP] INT 0x33 Mouse driver active (no mouse hardware)
-[USER APP] Sound subsystem verified OK: Yamaha YMF262 (OPL3) + Sound Blaster 16 (CT1745 Mixer)
-[USER APP] Wrote & appended /DOCS/NOTES.TXT OK
-[USER APP] Read back /DOCS/NOTES.TXT: "Line 1 from user-space app
-Line 2 appended via SYS_FILE_APPEND
-"
-[USER APP] AmigaDOS device paths (SYS: & HD0A:) verified OK
-[USER APP] RAM disk multi-cluster subdirectory (25 files in RAM:/TESTDIR) verified OK
-[USER APP] FAT16 Root Directory:
-  - KERNEL.BIN (49295 bytes)
-  - BIN/ <DIR>
-  - INC/ <DIR>
-  - LIB/ <DIR>
-  - SRC/ <DIR>
-  - BASIC/ <DIR>
-  - GAMES/ <DIR>
-  - PICS/ <DIR>
-  - MODELS/ <DIR>
-  - MUSIC/ <DIR>
-  - BOOT.SH (319 bytes)
-  - KEYMAPS/ <DIR>
-  - DOCS/ <DIR>
-[EXEC] /BIN/HELLO.BIN exited with code 0
-=== TEST 1: ASM80 FLAT .COM ===
-Assembled /SRC/ASM/HELLO80.ASM -> /HELLO80.COM (BIN, 58 bytes, 4 syms)
-Assembled /SRC/ASM/HELLO80.ASM -> /H80.O (HOBO .O, .text=58 .data=0 .bss=0 syms=4 rels=1)
+[EXEC] /BIN/HELLO.BIN exited with code 4294967295
+=== DONE ===
 
+hobbyOS User-Space Shell (/BIN/SHELL.BIN). Type 'help' for commands.
+SYS:/> 

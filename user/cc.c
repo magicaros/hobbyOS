@@ -424,6 +424,7 @@ int app_main(void) {
 
     out_path[0] = '\0';
     g_cc.medium_model = 0;
+    g_cc.target_8080  = 0;
     cc_strcpy(g_cc.inc_dir, "/INC", CC_PATH_MAX);
     cc_strcpy(args, os_get_args(), 256);
 
@@ -454,7 +455,12 @@ int app_main(void) {
             stop_obj = 1;
         } else if (cc_stricmp(argv[i], "-mm") == 0) {
             g_cc.medium_model = 1;
+            g_cc.target_8080  = 0;
             fmt_exe = 1;
+        } else if (cc_stricmp(argv[i], "-m80") == 0) {
+            g_cc.target_8080  = 1;
+            g_cc.medium_model = 0;
+            fmt_exe = 0;
         } else if (cc_stricmp(argv[i], "-v") == 0) {
             verbose = 1;
         } else if (cc_stricmp(argv[i], "-f") == 0 && i + 1 < argc) {
@@ -486,10 +492,11 @@ int app_main(void) {
     }
 
     if (out_path[0] == '\0') {
-        if (stop_asm)      replace_ext(inputs[0], ".ASM", out_path, CC_PATH_MAX);
-        else if (stop_obj) replace_ext(inputs[0], ".O", out_path, CC_PATH_MAX);
-        else if (fmt_exe)  replace_ext(inputs[0], ".EXE", out_path, CC_PATH_MAX);
-        else               replace_ext(inputs[0], ".BIN", out_path, CC_PATH_MAX);
+        if (stop_asm)           replace_ext(inputs[0], ".ASM", out_path, CC_PATH_MAX);
+        else if (stop_obj)      replace_ext(inputs[0], ".O", out_path, CC_PATH_MAX);
+        else if (g_cc.target_8080) replace_ext(inputs[0], ".COM", out_path, CC_PATH_MAX);
+        else if (fmt_exe)       replace_ext(inputs[0], ".EXE", out_path, CC_PATH_MAX);
+        else                    replace_ext(inputs[0], ".BIN", out_path, CC_PATH_MAX);
     }
 
     /* Compile & assemble each input .C file */
@@ -528,7 +535,7 @@ int app_main(void) {
                 cc_strcat(cmd, tmp_asm, 192);
                 cc_strcat(cmd, " -o ", 192);
                 cc_strcat(cmd, obj_paths[i], 192);
-                rc = os_exec("/BIN/ASM.EXE", cmd);
+                rc = os_exec(g_cc.target_8080 ? "/BIN/ASM80.EXE" : "/BIN/ASM.EXE", cmd);
                 if (rc != 0) {
                     os_puts("CC: Assembly failed\n");
                     return rc;
@@ -546,15 +553,25 @@ int app_main(void) {
         int rc;
         cmd[0] = '\0';
         if (verbose) cc_strcat(cmd, "-v ", 256);
-        cc_strcat(cmd, fmt_exe ? "-f exe " : "-f bin ", 256);
-        if (g_cc.medium_model) cc_strcat(cmd, "-s 8192 /LIB/CRT0_MM.O ", 256);
-        else                   cc_strcat(cmd, "/LIB/CRT0.O ", 256);
+        if (g_cc.target_8080) {
+            cc_strcat(cmd, "-f bin -T 0x0100 /LIB/CRT0_CPM.O ", 256);
+        } else {
+            cc_strcat(cmd, fmt_exe ? "-f exe " : "-f bin ", 256);
+            if (g_cc.medium_model) cc_strcat(cmd, "-s 8192 /LIB/CRT0_MM.O ", 256);
+            else                   cc_strcat(cmd, "/LIB/CRT0.O ", 256);
+        }
         for (i = 0; i < in_count; i++) {
             cc_strcat(cmd, obj_paths[i], 256);
             cc_strcat(cmd, " ", 256);
         }
-        if (g_cc.medium_model) cc_strcat(cmd, "/LIB/LIBC_MM.LIB /LIB/LIBOS_MM.LIB /LIB/RT86_MM.LIB -o ", 256);
-        else                   cc_strcat(cmd, "/LIB/LIBC.LIB /LIB/LIBOS.LIB /LIB/RT86.LIB -o ", 256);
+        if (g_cc.target_8080) {
+            if (os_file_size("/LIB/LIBC80.LIB") > 0L) cc_strcat(cmd, "/LIB/LIBC80.LIB ", 256);
+            cc_strcat(cmd, "/LIB/RT80.LIB -o ", 256);
+        } else if (g_cc.medium_model) {
+            cc_strcat(cmd, "/LIB/LIBC_MM.LIB /LIB/LIBOS_MM.LIB /LIB/RT86_MM.LIB -o ", 256);
+        } else {
+            cc_strcat(cmd, "/LIB/LIBC.LIB /LIB/LIBOS.LIB /LIB/RT86.LIB -o ", 256);
+        }
         cc_strcat(cmd, out_path, 256);
         rc = os_exec("/BIN/LD.EXE", cmd);
         for (i = 0; i < in_count; i++) {

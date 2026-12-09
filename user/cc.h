@@ -233,6 +233,7 @@ typedef struct {
 typedef struct {
     uint16_t errors;
     uint8_t  medium_model; /* 1 = -mm (far calls, retf, [bp+6] params) */
+    uint8_t  target_8080;  /* 1 = -m80 (Intel 8080 / CP/M-80 .COM backend) */
     char     cur_file[CC_PATH_MAX];
     uint16_t cur_line;
     char     inc_dir[CC_PATH_MAX];
@@ -337,5 +338,9 @@ void cc_x86_emit_global_var(const char *name, uint8_t is_static, uint16_t size,
                             int has_init, const int16_t *init_vals, const int16_t *init_hi,
                             uint16_t init_count, int init_elem_bytes, int init_str_id);
 void cc_x86_emit_strings_and_externs(void);
+
+/* Intel 8080 / CP/M-80 Codegen Backend (cc_8080.c) */
+void cc_8080_emit_header(void);
+void cc_8080_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes);
 
 #endif /* HOBBYOS_CC_H */
