@@ -1398,6 +1398,46 @@ static void cmd_rmdir(const char *path) {
     }
 }
 
+/* Freestanding 32x16->32 multiply and 32/16->32 divide (no Watcom 32-bit helpers) */
+static uint32_t u32_mul16(uint32_t a, uint16_t b) {
+    uint32_t res = 0;
+    while (b) {
+        if (b & 1u) res += a;
+        a <<= 1;
+        b >>= 1;
+    }
+    return res;
+}
+
+static uint32_t u32_div16(uint32_t n, uint16_t d, uint16_t *out_rem) {
+    uint32_t q = 0;
+    uint32_t r = 0;
+    int i;
+    for (i = 31; i >= 0; i--) {
+        r <<= 1;
+        if ((n >> 31) & 1u) r |= 1u;
+        n <<= 1;
+        q <<= 1;
+        if (r >= (uint32_t)d) {
+            r -= (uint32_t)d;
+            q |= 1u;
+        }
+    }
+    if (out_rem) *out_rem = (uint16_t)r;
+    return q;
+}
+
+static uint32_t read_bios_ticks(void) {
+    /* Read 32-bit BDA tick counter at 0040:006C consistently across IRQ0 */
+    const volatile uint32_t __far *bda = (const volatile uint32_t __far *)MK_FP(0x0040, 0x006C);
+    uint32_t a, b;
+    do {
+        a = *bda;
+        b = *bda;
+    } while (a != b);
+    return a;
+}
+
 /* Forward declaration for script runner */
 static int execute_line(char *raw_line, const char *script_args, uint16_t *out_goto_label_pos);
 static int run_script(const char *script_path, const char *script_args);
@@ -1759,8 +1799,8 @@ static int execute_line(char *raw_line, const char *script_args, uint16_t *out_g
         os_puts("Commands: help, ls [dir|pat], lsdisk, cd <dir>, pwd, mkdir <dir>, rmdir <dir>,\n");
         os_puts("          cat <file>, more [file], tree [path] [/f] [/a], write [-a] [file] \"<text>\",\n");
         os_puts("          cp <src> <dst>, mv <s> <d>, rm <p>, edit <file>, forth, volume, play,\n");
-        os_puts("          set [VAR=VAL], echo [text|on|off], keyb [us|fr|be], mem, cls, format,\n");
-        os_puts("          fdisk, chkdsk, ramdisk, har, sam, gfxdemo, view, zcode, fm, mouse, diskchange, <DEV:>\n");
+        os_puts("          set [VAR=VAL], echo [text|on|off], keyb [us|fr|be], mem, cls, time <cmd>,\n");
+        os_puts("          format, fdisk, chkdsk, ramdisk, har, sam, gfxdemo, view, zcode, fm, mouse, diskchange, <DEV:>\n");
         os_puts("Redirection: <cmd> > <file>, <cmd> >> <file>, <cmd> < <file>, <cmd1> | <cmd2>\n");
     } else if (str_eq(cmd, "set")) {
         cmd_set(rest);
@@ -1792,6 +1832,38 @@ static int execute_line(char *raw_line, const char *script_args, uint16_t *out_g
         cmd_run(rest);
     } else if (str_eq(cmd, "cls")) {
         os_cls(ATTR_DEFAULT);
+    } else if (str_eq(cmd, "time")) {
+        char *sub = skip_spaces(rest);
+        if (!sub || !*sub) {
+            os_puts("Usage: time <command> [args]\n");
+            last_exit_code = 1;
+        } else {
+            char subcmd[128];
+            uint32_t t0, t1, elapsed, total_cs, sec_total, mins;
+            uint16_t secs = 0, cs = 0;
+            int rc;
+            str_copy(subcmd, sub, sizeof(subcmd));
+            t0 = read_bios_ticks();
+            rc = execute_line(subcmd, script_args, out_goto_label_pos);
+            t1 = read_bios_ticks();
+            elapsed = (t1 >= t0) ? (t1 - t0) : (1573040UL - t0 + t1);
+            total_cs = u32_div16(u32_mul16(elapsed, 5493u) + 500u, 1000u, 0);
+            sec_total = u32_div16(total_cs, 100u, &cs);
+            mins = u32_div16(sec_total, 60u, &secs);
+            os_puts("Elapsed: ");
+            print_uint32(mins);
+            os_puts("m ");
+            print_uint16(secs);
+            os_putc('.');
+            os_putc((char)('0' + (cs / 10u)));
+            os_putc((char)('0' + (cs % 10u)));
+            os_puts("s (");
+            print_uint32(elapsed);
+            os_puts(" ticks, exit ");
+            print_uint16(last_exit_code);
+            os_puts(")\n");
+            return rc;
+        }
     } else if (cmd[0] != '\0' && cmd[str_len(cmd) - 1] == ':') {
         cmd_cd(cmd);
     } else {

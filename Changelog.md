@@ -15,6 +15,15 @@
       - Small model (`HELLO.C`): `/S1H.EXE` vs `/S2H.EXE` — **276 B, SHA-256 `ffb1a1fa169da1c9` (IDENTICAL)**.
       - Medium model (`-mm`, `FARTEST.C`): `/S2F.ASM` (**15,360 B**, `1252ee84247de946`), `/S2F.O` (**3,038 B**, `26e14ac013d64b79`), `/S2F.EXE` (**2,272 B**, `ad6eccf5827d4ae8`, 29 MZ relocs) — **all 100% IDENTICAL**, and `/S2F.EXE` executed natively on Book8088 (`FARTEST: ALL 5 __FAR TESTS PASSED!`).
 
+  - **Tier 1 MZ & 8088 Codegen Optimizations in `CC.EXE` (`user/cc_parse.c`, `user/cc_x86.c`)**:
+    - **Near Calls for `static` Functions under `-mm`**: `static` functions stay intra-segment (`[bp+4]` frames, `ret`, 3-byte `call _fn`, 0 MZ relocs) while non-`static` globals/externs remain `far` (`[bp+6]`, `retf`, `call far`). Cut `CC2.EXE` MZ relocations nearly in half (**1,887 → 975**, saving ~3.6 KB in the MZ header + code bytes and speeding up load time on 8088).
+    - **Global Offset Folding, Direct 32-Bit/`__far` Loads & `LES BX` Derefs**: folded `IR_ADDR_GLOBAL [+ CONST + ADD] + LOAD8/U8/16/32 [+ FLOAD*]` and `IR_ADDR_LOCAL [+ CONST + ADD] + LOAD32 [+ FLOAD*]` directly into `mov ax, [_sym + off]`, `mov ax, [bp+off+2]`, and `les bx, [mem]; mov ax, [es:bx]`.
+    - **Power-of-2 Constant `IR_MUL` Strength Reduction**: replaced slow ~128-cycle `imul bx` by `2/4/8/16/32/64/128/256` with `shl ax, 1` / `mov cl, k; shl ax, cl` / `mov ah, al; xor al, al`.
+    - **Measured Self-Hosted MZ Size Gains**: `AR2.EXE` **9,012 → 8,516 B** (-5.5%), `LD2.EXE` **23,473 → 20,481 B** (-12.7%), `ASM2.EXE` **51,645 → 49,181 B** (-4.8%), `CC2.EXE` **103,040 → 93,489 B** (-9.3%, **-9,551 B**; 1,887 → 975 MZ relocs), `FARTEST.EXE` (-mm) **29 → 11 MZ relocs**. Verified on headless 86Box Book8088 (`HELLO.C` + `FARTEST.C` byte-for-byte parity and `FARTEST: ALL 5 __FAR TESTS PASSED!`).
+
+  - **Shell `time <cmd>` Builtin (`user/shell.c`)**:
+    - Added `time <command> [args]` builtin measuring execution duration via the BIOS 18.2 Hz tick counter (`0040:006C`, with 24-hour midnight-wrap handling and freestanding 16-bit-only `u32_mul16`/`u32_div16` math), working seamlessly on `.SH` scripts (e.g., `time /SRC/TCHAIN/BUILD.SH`), `.BIN`/`.EXE`/`.COM` programs, and shell builtins with zero extra RAM overhead. Verified on Book8088 (`Elapsed: 0m 11.65s (212 ticks, exit 0)` for `cc /SRC/C/HELLO.C -o /H.BIN`).
+
   - **On-Disk Source Tree Reorganization (`/SRC/C`, `/SRC/ASM`, `/SRC/TCHAIN`, `user/tchain_build.sh`, `Makefile`)**:
     - Moved `/C/*` → `/SRC/C/*` and `/ASM/*` → `/SRC/ASM/*`, and bundled the complete native toolchain sources (`AR.C`, `LD.C`, `ASM.H`, `ASM.C`, `ASM_EXPR.C`, `ASM_ENC.C`, `CC.H`, `CC.C`, `CC_LEX.C`, `CC_PARSE.C`, `CC_X86.C`) into `/SRC/TCHAIN/` alongside a native self-build script `/SRC/TCHAIN/BUILD.SH` (`user/tchain_build.sh`) that builds all 4 binaries into `/SRC/TCHAIN/OUT/`.
 

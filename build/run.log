@@ -1,5 +1,5 @@
 #
-# 86Box v7.0 logfile, created 2026/12/08 20:20:32
+# 86Box v7.0 logfile, created 2026/12/09 13:54:27
 #
 # Emulator path: /usr/local/bin/
 # Global configuration file: /home/magicben/.local/share/86Box/86box_global.cfg
@@ -42,19 +42,7 @@ Allocated 0.62 megabytes of large pages for RAM
 [SOUND] Sound Blaster 16 (CT1745 Mixer) detected at port 0220
 [EXEC] Running /BIN/HELLO.BIN...
 [EXEC] /BIN/HELLO.BIN exited with code 4294967295
-echo === TEST ASM2 ON FARTEST ===
-=== TEST ASM2 ON FARTEST ===
-/ASM2.EXE -v -O -f obj /S2F.ASM -o /S2F.O
-Assembled /S2F.ASM -> /S2F.O (HOBO .O, .text=1678 .data=272 .bss=0 syms=116 rels=76)
-echo === TEST LD2 ON FARTEST ===
-=== TEST LD2 ON FARTEST ===
-/LD2.EXE -v -f exe -s 8192 /LIB/CRT0_MM.O /S2F.O /LIB/LIBOS_MM.LIB /LIB/RT86_MM.LIB -o /S2F.EXE
-Linked 9 obj(s) -> /S2F.EXE (MZ EXE, .text=1854 .data=272 .bss=0 entry=0000:0000 mzrels=29)
-echo === RUN S2F.EXE ===
-=== RUN S2F.EXE ===
-/S2F.EXE
 FARTEST: ALL 5 __FAR TESTS PASSED!
-echo === DONE ===
 === DONE ===
 
 hobbyOS User-Space Shell (/BIN/SHELL.BIN). Type 'help' for commands.

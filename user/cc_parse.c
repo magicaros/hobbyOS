@@ -30,6 +30,7 @@ typedef struct {
 
 static cc_ctrl_t s_ctrl[CC_MAX_LOOP_DEPTH];
 static int       s_ctrl_depth = 0;
+static uint8_t   s_cur_func_far = 0;
 
 static int far_strcmp_near(const char __far *a, const char *b) {
     while (*a && *b && *a == *b) { a++; b++; }
@@ -2230,7 +2231,7 @@ static void parse_stmt(void) {
             cc_lex_next();
             emit_ir(IR_RET_VOID, 0, 0);
         } else if (cc_type_is_struct_val(g_cc.cur_func_ret)) {
-            int16_t sret_off = g_cc.medium_model ? 6 : 4;
+            int16_t sret_off = s_cur_func_far ? 6 : 4;
             cc_val_t rv;
             emit_ir(IR_ADDR_LOCAL, sret_off, 0);
             emit_ir(IR_LOAD16, 0, 0);
@@ -2423,10 +2424,14 @@ int cc_parse_translation_unit(void) {
             /* Function declaration or definition */
             if (g_cc.tok == TK_LPAREN) {
                 int gidx = add_gsym(name, dt, SYM_FUNC);
-                int16_t base_off = g_cc.medium_model ? 6 : 4;
+                uint8_t fn_static = (uint8_t)(is_static || (gidx >= 0 && g_cc.gsyms[gidx].is_static));
+                int16_t base_off = (g_cc.medium_model && !fn_static) ? 6 : 4;
                 int16_t param_off = cc_type_is_struct_val(dt) ? (int16_t)(base_off + 2) : base_off;
                 uint16_t far_mask = 0, long_mask = 0;
                 uint8_t  pidx = 0;
+
+                s_cur_func_far   = (uint8_t)(g_cc.medium_model && !fn_static);
+                is_static        = fn_static;
 
                 g_cc.lsym_count  = 0;
                 g_cc.ir_count    = 0;
