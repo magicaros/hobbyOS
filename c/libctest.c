@@ -41,8 +41,8 @@ int main(int argc, char **argv) {
     for (i = 1; i < argc; i++) printf(" [%d]=%s", i, argv[i]);
     printf("\n");
 
-    /* 1. argc/argv */
-    check(argc >= 3 && strcmp(argv[1], "foo") == 0 && strcmp(argv[2], "bar") == 0, "argc/argv");
+    /* 1. argc/argv (stricmp handles CP/M 2.2 uppercase command tail too) */
+    check(argc >= 3 && stricmp(argv[1], "foo") == 0 && stricmp(argv[2], "bar") == 0, "argc/argv");
 
     /* 2. printf / snprintf */
     snprintf(buf, sizeof(buf), "%d %u %04X %ld %-5s %%", -42, 65000u, 0x1A2Bu, 123456L, "hi");

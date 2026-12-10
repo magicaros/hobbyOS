@@ -108,9 +108,11 @@ build/rt86.lib: lib/rt86.asm build/asm_host tools/hlib.py
 build/rt86_mm.lib: lib/rt86.asm build/asm_host tools/hlib.py
 	python3 tools/hlib.py build-lib-mm ./build/asm_host $< build/rt86_mm_objs $@
 
-LIBC_MODS := ctype string stdlib malloc con_io printf fprintf stdio sys_con sys_heap sys_file
-LIBC_SRCS := $(addprefix libc/,$(addsuffix .c,$(LIBC_MODS)))
-LIBC_HDRS := $(wildcard libc/inc/*.h) lib/hobbyos.h
+LIBC_MODS   := ctype string stdlib malloc con_io printf fprintf stdio sys_con sys_heap sys_file
+LIBC80_MODS := ctype str_base string stdlib malloc con_io printf fprintf stdio cpm_con cpm_heap cpm_file
+LIBC_SRCS   := $(addprefix libc/,$(addsuffix .c,$(LIBC_MODS)))
+LIBC80_SRCS := $(addprefix libc/,$(addsuffix .c,$(LIBC80_MODS)))
+LIBC_HDRS   := $(wildcard libc/inc/*.h) lib/hobbyos.h
 
 build/libc.lib: $(LIBC_SRCS) $(LIBC_HDRS) build/cc_host build/asm_host tools/hlib.py
 	mkdir -p build/libc_objs
@@ -127,6 +129,14 @@ build/libc_mm.lib: $(LIBC_SRCS) $(LIBC_HDRS) build/cc_host build/asm_host tools/
 		./build/asm_host -O -f obj build/libc_mm_objs/$$m.asm -o build/libc_mm_objs/$$m.o || exit 1; \
 	done
 	python3 tools/hlib.py pack $@ $(addprefix build/libc_mm_objs/,$(addsuffix .o,$(LIBC_MODS)))
+
+build/libc80.lib: $(LIBC80_SRCS) $(LIBC_HDRS) build/cc_host build/asm80_host tools/hlib.py
+	mkdir -p build/libc80_objs
+	@for m in $(LIBC80_MODS); do \
+		./build/cc_host -m80 -S -I libc/inc libc/$$m.c -o build/libc80_objs/$$m.asm || exit 1; \
+		./build/asm80_host -f obj build/libc80_objs/$$m.asm -o build/libc80_objs/$$m.o || exit 1; \
+	done
+	python3 tools/hlib.py pack $@ $(addprefix build/libc80_objs/,$(addsuffix .o,$(LIBC80_MODS)))
 
 build/%.exe: build/crt0_mz.obj build/%.uobj_mm
 	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/$*.uobj_mm }
@@ -201,7 +211,7 @@ build/sample.vga: tools/gen_vga.py
 	mkdir -p build
 	python3 tools/gen_vga.py $@
 
-$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm build/lib_crt0.o build/lib_crt0_mm.o build/lib_crt0_cpm.o build/libos.lib build/libos_mm.lib build/rt86.lib build/rt86_mm.lib build/rt80.lib build/libc.lib build/libc_mm.lib $(LIBC_HDRS) user/asm.h $(wildcard c/*.c) user/volume.c user/keyb.c user/ar.c user/ld.c user/asm.c user/asm_expr.c user/asm_enc.c user/cc.h user/cc.c user/cc_lex.c user/cc_parse.c user/cc_x86.c user/cc_8080.c user/tchain_build.sh
+$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm build/lib_crt0.o build/lib_crt0_mm.o build/lib_crt0_cpm.o build/libos.lib build/libos_mm.lib build/rt86.lib build/rt86_mm.lib build/rt80.lib build/libc.lib build/libc_mm.lib build/libc80.lib $(LIBC_HDRS) user/asm.h $(wildcard c/*.c) user/volume.c user/keyb.c user/ar.c user/ld.c user/asm.c user/asm_expr.c user/asm_enc.c user/cc.h user/cc.c user/cc_lex.c user/cc_parse.c user/cc_x86.c user/cc_8080.c user/tchain_build.sh
 	dd if=/dev/zero of=$@ bs=512 count=20808 status=none
 	/usr/sbin/mkfs.fat -a -F 16 -s 4 -R 1 -f 2 -r 512 -g 4/17 -M 0xF8 -D 0x80 -n "HOBBYOS" $@ >/dev/null
 	python3 tools/fat16.py $@ build/boot.bin \
@@ -251,6 +261,7 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		build/lib_crt0_cpm.o:/LIB/CRT0_CPM.O \
 		build/libc.lib:/LIB/LIBC.LIB \
 		build/libc_mm.lib:/LIB/LIBC_MM.LIB \
+		build/libc80.lib:/LIB/LIBC80.LIB \
 		build/libos.lib:/LIB/LIBOS.LIB \
 		build/libos_mm.lib:/LIB/LIBOS_MM.LIB \
 		build/rt86.lib:/LIB/RT86.LIB \
