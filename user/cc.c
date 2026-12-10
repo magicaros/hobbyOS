@@ -164,6 +164,15 @@ static void asm_peephole_reduce(void) {
                     continue;
                 }
             }
+            if (g_cc.target_8080) {
+                if ((cc_strcmp(a, "    push h\n") == 0 && cc_strcmp(b, "    pop h\n") == 0) ||
+                    (cc_strcmp(a, "    push d\n") == 0 && cc_strcmp(b, "    pop d\n") == 0) ||
+                    (cc_strcmp(a, "    push b\n") == 0 && cc_strcmp(b, "    pop b\n") == 0)) {
+                    s_qlen -= 2;
+                    changed = 1;
+                    continue;
+                }
+            }
             if (is_jmp_to_label(a, b)) {
                 cc_strcpy(a, b, LINE_BUF_SZ);
                 s_qlen--;
@@ -173,6 +182,16 @@ static void asm_peephole_reduce(void) {
         }
         /* 3-line rules on q[0], q[1], q[2] */
         if (s_qlen == 3) {
+            if (g_cc.target_8080 &&
+                cc_strcmp(s_q[0], "    push h\n") == 0 &&
+                cc_strcmp(s_q[1], "    pop d\n") == 0 &&
+                cc_strcmp(s_q[2], "    pop h\n") == 0) {
+                cc_strcpy(s_q[0], "    xchg\n", LINE_BUF_SZ);
+                cc_strcpy(s_q[1], "    pop h\n", LINE_BUF_SZ);
+                s_qlen = 2;
+                changed = 1;
+                continue;
+            }
             if (cc_strcmp(s_q[0], "    mov bx, ax\n") == 0 &&
                 cc_strcmp(s_q[1], "    pop ax\n") == 0 &&
                 (cc_strcmp(s_q[2], "    add ax, bx\n") == 0 ||

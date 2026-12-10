@@ -12,6 +12,12 @@ global _start
 global __fp
 global __ret80
 global __call_hl
+global __lfp16
+global __lfpu8
+global __lfp8
+global __lfp32
+global __sfp16
+global __sfp8
 global _cpm_bdos
 
 section .text
@@ -133,6 +139,61 @@ __ret80:
 ; Indirect call helper: CALL __call_hl jumps to HL
 __call_hl:
     pchl
+
+; Compact frame-pointer load/store helpers (DE = signed offset from __fp)
+__lfp16:
+    lhld __fp
+    dad d
+    mov e, m
+    inx h
+    mov d, m
+    xchg
+    ret
+
+__lfpu8:
+    lhld __fp
+    dad d
+    mov l, m
+    mvi h, 0
+    ret
+
+__lfp8:
+    lhld __fp
+    dad d
+    mov l, m
+    mov a, l
+    rlc
+    sbb a
+    mov h, a
+    ret
+
+__lfp32:
+    lhld __fp
+    dad d
+    mov c, m
+    inx h
+    mov b, m
+    inx h
+    mov e, m
+    inx h
+    mov d, m
+    mov h, b
+    mov l, c
+    ret
+
+__sfp16:
+    lhld __fp
+    dad d
+    mov m, c
+    inx h
+    mov m, b
+    ret
+
+__sfp8:
+    lhld __fp
+    dad d
+    mov m, c
+    ret
 
 ; uint16_t cpm_bdos(int fn, uint16_t de) -> returns A in HL
 _cpm_bdos:

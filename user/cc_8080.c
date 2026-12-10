@@ -24,6 +24,8 @@ void cc_8080_emit_header(void) {
     asm_out_puts("extern __fp\n");
     asm_out_puts("extern __ret80\n");
     asm_out_puts("extern __call_hl\n");
+    asm_out_puts("extern __lfp16\nextern __lfpu8\nextern __lfp8\nextern __lfp32\n");
+    asm_out_puts("extern __sfp16\nextern __sfp8\n");
     asm_out_puts("extern __sub16\nextern __neg16\nextern __and16\nextern __or16\nextern __xor16\n");
     asm_out_puts("extern __cmp16_u\nextern __cmp16_s\n");
     asm_out_puts("extern __shl16\nextern __shr16\nextern __ushr16\n");
@@ -91,6 +93,41 @@ static void emit_cmp_res(uint8_t op) {
     asm_out_puts("    lxi h, 1\n__C"); asm_out_uint(le); asm_out_puts(":\n    push h\n");
 }
 
+/* Emit direct conditional branch to __L<lbl> after __cmp16_* or __l32_cmp_* (Z=eq, C=lt) */
+static void emit_cmp_branch(uint8_t op, uint16_t lbl, int jump_if_true) {
+    int is_eq = (op == IR_EQ || op == IR_EQ32);
+    int is_ne = (op == IR_NE || op == IR_NE32);
+    int is_lt = (op == IR_LT || op == IR_ULT || op == IR_LT32 || op == IR_ULT32);
+    int is_ge = (op == IR_GE || op == IR_UGE || op == IR_GE32 || op == IR_UGE32);
+    int is_le = (op == IR_LE || op == IR_ULE || op == IR_LE32 || op == IR_ULE32);
+    int is_gt = !(is_eq || is_ne || is_lt || is_ge || is_le);
+
+    if (!jump_if_true) {
+        int te = is_eq, tn = is_ne, tl = is_lt, tge = is_ge, tle = is_le, tgt = is_gt;
+        is_eq = tn; is_ne = te;
+        is_lt = tge; is_ge = tl;
+        is_le = tgt; is_gt = tle;
+    }
+
+    if (is_eq) {
+        asm_out_puts("    jz __L"); asm_out_uint(lbl); asm_out_putc('\n');
+    } else if (is_ne) {
+        asm_out_puts("    jnz __L"); asm_out_uint(lbl); asm_out_putc('\n');
+    } else if (is_lt) {
+        asm_out_puts("    jc __L"); asm_out_uint(lbl); asm_out_putc('\n');
+    } else if (is_ge) {
+        asm_out_puts("    jnc __L"); asm_out_uint(lbl); asm_out_putc('\n');
+    } else if (is_le) {
+        asm_out_puts("    jc __L"); asm_out_uint(lbl); asm_out_putc('\n');
+        asm_out_puts("    jz __L"); asm_out_uint(lbl); asm_out_putc('\n');
+    } else {
+        uint16_t sk = ++s_cmp80_lbl;
+        asm_out_puts("    jc __C"); asm_out_uint(sk); asm_out_putc('\n');
+        asm_out_puts("    jnz __L"); asm_out_uint(lbl); asm_out_putc('\n');
+        asm_out_puts("__C"); asm_out_uint(sk); asm_out_puts(":\n");
+    }
+}
+
 static void emit_pop_l32_pair(void) {
     asm_out_puts("    pop h\n    shld __l32_b\n    pop h\n    shld __l32_b + 2\n");
     asm_out_puts("    pop h\n    shld __l32_a\n    pop h\n    shld __l32_a + 2\n");
@@ -98,10 +135,8 @@ static void emit_pop_l32_pair(void) {
 
 static void emit_8080_store_direct(uint8_t op, int16_t arg, int drop) {
     if (op == IR_STORE_LOCAL8 || op == IR_STORE_LOCAL16) {
-        asm_out_puts("    pop b\n"); /* BC = val */
-        emit_fp_addr(arg);
-        asm_out_puts("    mov m, c\n");
-        if (op == IR_STORE_LOCAL16) asm_out_puts("    inx h\n    mov m, b\n");
+        asm_out_puts("    pop b\n    lxi d, "); asm_out_uint((uint16_t)arg);
+        asm_out_puts(op == IR_STORE_LOCAL16 ? "\n    call __sfp16\n" : "\n    call __sfp8\n");
         if (!drop) asm_out_puts("    push b\n");
     } else if (op == IR_STORE_LOCAL32) {
         asm_out_puts("    pop b\n"); /* BC = lo */
@@ -145,6 +180,30 @@ void cc_8080_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes
         cc_ir_t ins = g_cc.ir[i];
         uint16_t rem = (uint16_t)(g_cc.ir_count - i);
 
+        /* Short-circuit && / || bool materialization directly followed by JZ/JNZ */
+        if (ins.op == IR_CONST && (ins.arg == 0 || ins.arg == 1) && rem >= 6u &&
+            g_cc.ir[i + 1u].op == IR_JMP &&
+            g_cc.ir[i + 2u].op == IR_LABEL &&
+            g_cc.ir[i + 3u].op == IR_CONST && g_cc.ir[i + 3u].arg == (ins.arg ^ 1) &&
+            g_cc.ir[i + 4u].op == IR_LABEL && g_cc.ir[i + 4u].arg == g_cc.ir[i + 1u].arg &&
+            (g_cc.ir[i + 5u].op == IR_JZ || g_cc.ir[i + 5u].op == IR_JNZ)) {
+            int fall_jumps = (g_cc.ir[i + 5u].op == IR_JZ) ? (ins.arg == 0) : (ins.arg == 1);
+            uint16_t mid_lbl = (uint16_t)g_cc.ir[i + 2u].arg;
+            uint16_t end_lbl = (uint16_t)g_cc.ir[i + 4u].arg;
+            uint16_t tgt_lbl = (uint16_t)g_cc.ir[i + 5u].arg;
+            if (fall_jumps) {
+                asm_out_puts("    jmp __L"); asm_out_uint(tgt_lbl); asm_out_putc('\n');
+                asm_out_puts("__L"); asm_out_uint(mid_lbl); asm_out_puts(":\n");
+                asm_out_puts("__L"); asm_out_uint(end_lbl); asm_out_puts(":\n");
+            } else {
+                asm_out_puts("    jmp __L"); asm_out_uint(end_lbl); asm_out_putc('\n');
+                asm_out_puts("__L"); asm_out_uint(mid_lbl); asm_out_puts(":\n");
+                asm_out_puts("    jmp __L"); asm_out_uint(tgt_lbl); asm_out_putc('\n');
+                asm_out_puts("__L"); asm_out_uint(end_lbl); asm_out_puts(":\n");
+            }
+            i += 5u;
+            continue;
+        }
         /* Direct local/global store + optional POP */
         if (ins.op >= IR_STORE_LOCAL8 && ins.op <= IR_STORE_GLOBAL32) {
             int is32 = (ins.op == IR_STORE_LOCAL32 || ins.op == IR_STORE_GLOBAL32);
@@ -178,19 +237,141 @@ void cc_8080_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes
             case IR_NOP:
                 break;
 
-            case IR_CONST:
-                asm_out_puts("    lxi h, "); asm_out_uint((uint16_t)ins.arg); asm_out_puts("\n    push h\n");
+            case IR_CONST: {
+                uint16_t kv = (uint16_t)ins.arg;
+                /* IR_CONST 0 + IR_EQ/IR_NE + IR_JZ/IR_JNZ -> direct zero test */
+                if (kv == 0u && rem >= 3u &&
+                    (g_cc.ir[i + 1u].op == IR_EQ || g_cc.ir[i + 1u].op == IR_NE) &&
+                    (g_cc.ir[i + 2u].op == IR_JZ || g_cc.ir[i + 2u].op == IR_JNZ)) {
+                    int eq = (g_cc.ir[i + 1u].op == IR_EQ);
+                    int jz = (g_cc.ir[i + 2u].op == IR_JZ);
+                    int jump_zero = (eq != jz);
+                    asm_out_puts("    pop h\n    mov a, h\n    ora l\n");
+                    asm_out_puts(jump_zero ? "    jz __L" : "    jnz __L");
+                    asm_out_uint((uint16_t)g_cc.ir[i + 2u].arg); asm_out_putc('\n');
+                    i += 2u;
+                    break;
+                }
+                /* IR_CONST k + IR_ADD/FADD_OFF/SUB/FSUB_OFF */
+                if (rem >= 2u && (g_cc.ir[i + 1u].op == IR_ADD || g_cc.ir[i + 1u].op == IR_FADD_OFF ||
+                                  g_cc.ir[i + 1u].op == IR_SUB || g_cc.ir[i + 1u].op == IR_FSUB_OFF)) {
+                    uint16_t delta = (g_cc.ir[i + 1u].op == IR_SUB || g_cc.ir[i + 1u].op == IR_FSUB_OFF)
+                        ? (uint16_t)(0u - kv) : kv;
+                    i++;
+                    if (delta == 0u) break;
+                    asm_out_puts("    pop h\n");
+                    if (delta <= 3u) {
+                        while (delta--) asm_out_puts("    inx h\n");
+                    } else if (delta >= 65533u) {
+                        uint16_t n = (uint16_t)(0u - delta);
+                        while (n--) asm_out_puts("    dcx h\n");
+                    } else {
+                        asm_out_puts("    lxi d, "); asm_out_uint(delta); asm_out_puts("\n    dad d\n");
+                    }
+                    asm_out_puts("    push h\n");
+                    break;
+                }
+                /* IR_CONST (2/4/8) + IR_MUL -> dad h */
+                if (rem >= 2u && g_cc.ir[i + 1u].op == IR_MUL &&
+                    (kv == 2u || kv == 4u || kv == 8u)) {
+                    asm_out_puts("    pop h\n");
+                    while (kv > 1u) { asm_out_puts("    dad h\n"); kv >>= 1; }
+                    asm_out_puts("    push h\n");
+                    i++;
+                    break;
+                }
+                asm_out_puts("    lxi h, "); asm_out_uint(kv); asm_out_puts("\n    push h\n");
                 break;
+            }
 
-            case IR_ADDR_LOCAL:
-                emit_fp_addr(ins.arg);
+            case IR_ADDR_LOCAL: {
+                int16_t off = ins.arg;
+                /* Fold IR_ADDR_LOCAL + IR_CONST + IR_ADD/FADD_OFF */
+                if (rem >= 3u && g_cc.ir[i + 1u].op == IR_CONST &&
+                    (g_cc.ir[i + 2u].op == IR_ADD || g_cc.ir[i + 2u].op == IR_FADD_OFF)) {
+                    off = (int16_t)(off + g_cc.ir[i + 1u].arg);
+                    i += 2u;
+                    rem = (uint16_t)(g_cc.ir_count - i);
+                }
+                if (rem >= 2u) {
+                    uint8_t nop = g_cc.ir[i + 1u].op;
+                    if (nop == IR_LOAD16 || nop == IR_FLOAD16) {
+                        asm_out_puts("    lxi d, "); asm_out_uint((uint16_t)off);
+                        asm_out_puts("\n    call __lfp16\n    push h\n");
+                        i++;
+                        break;
+                    }
+                    if (nop == IR_LOADU8 || nop == IR_FLOADU8) {
+                        asm_out_puts("    lxi d, "); asm_out_uint((uint16_t)off);
+                        asm_out_puts("\n    call __lfpu8\n    push h\n");
+                        i++;
+                        break;
+                    }
+                    if (nop == IR_LOAD8 || nop == IR_FLOAD8) {
+                        asm_out_puts("    lxi d, "); asm_out_uint((uint16_t)off);
+                        asm_out_puts("\n    call __lfp8\n    push h\n");
+                        i++;
+                        break;
+                    }
+                    if (nop == IR_LOAD32 || nop == IR_FLOAD32) {
+                        asm_out_puts("    lxi d, "); asm_out_uint((uint16_t)off);
+                        asm_out_puts("\n    call __lfp32\n    push d\n    push h\n");
+                        i++;
+                        break;
+                    }
+                }
+                emit_fp_addr(off);
                 asm_out_puts("    push h\n");
                 break;
+            }
 
-            case IR_ADDR_GLOBAL:
-                asm_out_puts("    lxi h, _"); asm_out_putsf(g_cc.gsyms[ins.arg].name);
+            case IR_ADDR_GLOBAL: {
+                uint16_t gidx = (uint16_t)ins.arg;
+                uint16_t goff = 0u;
+                if (rem >= 3u && g_cc.ir[i + 1u].op == IR_CONST &&
+                    (g_cc.ir[i + 2u].op == IR_ADD || g_cc.ir[i + 2u].op == IR_FADD_OFF)) {
+                    goff = (uint16_t)g_cc.ir[i + 1u].arg;
+                    i += 2u;
+                    rem = (uint16_t)(g_cc.ir_count - i);
+                }
+                if (rem >= 2u) {
+                    uint8_t nop = g_cc.ir[i + 1u].op;
+                    if (nop == IR_LOAD16 || nop == IR_FLOAD16) {
+                        asm_out_puts("    lhld _"); asm_out_putsf(g_cc.gsyms[gidx].name);
+                        if (goff) { asm_out_puts(" + "); asm_out_uint(goff); }
+                        asm_out_puts("\n    push h\n");
+                        i++;
+                        break;
+                    }
+                    if (nop == IR_LOADU8 || nop == IR_FLOADU8) {
+                        asm_out_puts("    lda _"); asm_out_putsf(g_cc.gsyms[gidx].name);
+                        if (goff) { asm_out_puts(" + "); asm_out_uint(goff); }
+                        asm_out_puts("\n    mov l, a\n    mvi h, 0\n    push h\n");
+                        i++;
+                        break;
+                    }
+                    if (nop == IR_LOAD8 || nop == IR_FLOAD8) {
+                        asm_out_puts("    lda _"); asm_out_putsf(g_cc.gsyms[gidx].name);
+                        if (goff) { asm_out_puts(" + "); asm_out_uint(goff); }
+                        asm_out_puts("\n    mov l, a\n    rlc\n    sbb a\n    mov h, a\n    push h\n");
+                        i++;
+                        break;
+                    }
+                    if (nop == IR_LOAD32 || nop == IR_FLOAD32) {
+                        asm_out_puts("    lhld _"); asm_out_putsf(g_cc.gsyms[gidx].name);
+                        asm_out_puts(" + "); asm_out_uint((uint16_t)(goff + 2u));
+                        asm_out_puts("\n    xchg\n    lhld _"); asm_out_putsf(g_cc.gsyms[gidx].name);
+                        if (goff) { asm_out_puts(" + "); asm_out_uint(goff); }
+                        asm_out_puts("\n    push d\n    push h\n");
+                        i++;
+                        break;
+                    }
+                }
+                asm_out_puts("    lxi h, _"); asm_out_putsf(g_cc.gsyms[gidx].name);
+                if (goff) { asm_out_puts(" + "); asm_out_uint(goff); }
                 asm_out_puts("\n    push h\n");
                 break;
+            }
 
             case IR_ADDR_STR:
                 asm_out_puts("    lxi h, __S"); asm_out_uint((uint16_t)ins.arg);
@@ -305,21 +486,41 @@ void cc_8080_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes
                 break;
 
             case IR_LNOT: {
-                uint16_t l = ++s_cmp80_lbl;
-                asm_out_puts("    pop h\n    mov a, h\n    ora l\n    lxi h, 1\n    jz __C");
-                asm_out_uint(l); asm_out_puts("\n    dcx h\n__C"); asm_out_uint(l);
-                asm_out_puts(":\n    push h\n");
+                if (rem >= 2u && (g_cc.ir[i + 1u].op == IR_JZ || g_cc.ir[i + 1u].op == IR_JNZ)) {
+                    int jz = (g_cc.ir[i + 1u].op == IR_JZ);
+                    asm_out_puts("    pop h\n    mov a, h\n    ora l\n");
+                    asm_out_puts(jz ? "    jnz __L" : "    jz __L");
+                    asm_out_uint((uint16_t)g_cc.ir[i + 1u].arg); asm_out_putc('\n');
+                    i++;
+                    break;
+                }
+                {
+                    uint16_t l = ++s_cmp80_lbl;
+                    asm_out_puts("    pop h\n    mov a, h\n    ora l\n    lxi h, 1\n    jz __C");
+                    asm_out_uint(l); asm_out_puts("\n    dcx h\n__C"); asm_out_uint(l);
+                    asm_out_puts(":\n    push h\n");
+                }
                 break;
             }
 
             case IR_EQ: case IR_NE: case IR_LT: case IR_LE: case IR_GT: case IR_GE:
                 asm_out_puts("    pop d\n    pop h\n    call __cmp16_s\n");
-                emit_cmp_res(ins.op);
+                if (rem >= 2u && (g_cc.ir[i + 1u].op == IR_JZ || g_cc.ir[i + 1u].op == IR_JNZ)) {
+                    emit_cmp_branch(ins.op, (uint16_t)g_cc.ir[i + 1u].arg, g_cc.ir[i + 1u].op == IR_JNZ);
+                    i++;
+                } else {
+                    emit_cmp_res(ins.op);
+                }
                 break;
 
             case IR_ULT: case IR_ULE: case IR_UGT: case IR_UGE:
                 asm_out_puts("    pop d\n    pop h\n    call __cmp16_u\n");
-                emit_cmp_res(ins.op);
+                if (rem >= 2u && (g_cc.ir[i + 1u].op == IR_JZ || g_cc.ir[i + 1u].op == IR_JNZ)) {
+                    emit_cmp_branch(ins.op, (uint16_t)g_cc.ir[i + 1u].arg, g_cc.ir[i + 1u].op == IR_JNZ);
+                    i++;
+                } else {
+                    emit_cmp_res(ins.op);
+                }
                 break;
 
             case IR_LABEL:
@@ -465,13 +666,23 @@ void cc_8080_emit_func(const char *name, uint8_t is_static, uint16_t local_bytes
             case IR_EQ32: case IR_NE32: case IR_LT32: case IR_LE32: case IR_GT32: case IR_GE32:
                 emit_pop_l32_pair();
                 asm_out_puts("    call __l32_cmp_s\n");
-                emit_cmp_res(ins.op);
+                if (rem >= 2u && (g_cc.ir[i + 1u].op == IR_JZ || g_cc.ir[i + 1u].op == IR_JNZ)) {
+                    emit_cmp_branch(ins.op, (uint16_t)g_cc.ir[i + 1u].arg, g_cc.ir[i + 1u].op == IR_JNZ);
+                    i++;
+                } else {
+                    emit_cmp_res(ins.op);
+                }
                 break;
 
             case IR_ULT32: case IR_ULE32: case IR_UGT32: case IR_UGE32:
                 emit_pop_l32_pair();
                 asm_out_puts("    call __l32_cmp_u\n");
-                emit_cmp_res(ins.op);
+                if (rem >= 2u && (g_cc.ir[i + 1u].op == IR_JZ || g_cc.ir[i + 1u].op == IR_JNZ)) {
+                    emit_cmp_branch(ins.op, (uint16_t)g_cc.ir[i + 1u].arg, g_cc.ir[i + 1u].op == IR_JNZ);
+                    i++;
+                } else {
+                    emit_cmp_res(ins.op);
+                }
                 break;
 
             case IR_JZ32:

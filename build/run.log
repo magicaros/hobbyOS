@@ -1,5 +1,5 @@
 #
-# 86Box v7.0 logfile, created 2026/12/10 00:57:50
+# 86Box v7.0 logfile, created 2026/12/10 02:08:19
 #
 # Emulator path: /usr/local/bin/
 # Global configuration file: /home/magicben/.local/share/86Box/86box_global.cfg
@@ -68,13 +68,13 @@ Line 2 appended via SYS_FILE_APPEND
   - PICS/ <DIR>
   - MODELS/ <DIR>
   - MUSIC/ <DIR>
-  - BOOT.SH (111 bytes)
+  - BOOT.SH (137 bytes)
   - KEYMAPS/ <DIR>
-  - LT80.COM (43567 bytes)
+  - H1.COM (6114 bytes)
+  - LT80.COM (26724 bytes)
   - DOCS/ <DIR>
-  - LIBCTMP.TXT (128 bytes)
 [EXEC] /BIN/HELLO.BIN exited with code 0
-=== RUN LT80 ===
+=== RUN H1 + LT80 ===
 === DONE ===
 
 hobbyOS User-Space Shell (/BIN/SHELL.BIN). Type 'help' for commands.
