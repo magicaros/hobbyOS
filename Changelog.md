@@ -1,6 +1,24 @@
 # Changelog
 
-## Revision 1.0.5 (2026-12-08)
+## Revision 1.0.5 (2026-12-10)
+
+- **Native LOLCODE 1.2 Compiler (`/BIN/LOLC.BIN`, `user/lolc.c`, `lol/{hello,fizzbuzz,fib}.lol`, `Makefile`)**:
+  - Implemented a native LOLCODE 1.2 → C89 transpiler and compiler driver (`10.0 KB` flat `.BIN`) that chains directly into `/BIN/CC.EXE` to produce native Intel 8086 `.BIN` / `-mm` `.EXE` or Intel 8080 / CP/M-80 `-m80` `.COM` executables (plus `-C` to emit readable C89 only).
+  - Supports `HAI`/`KTHXBYE`, `CAN [I] HAS STDIO?`, `BTW`/`OBTW...TLDR` comments, soft `,` line breaks, `I HAS A ... [ITZ ...]`, `R` assignment, `VISIBLE ... [!]`, `GIMMEH` (lazily emitting `fgets`/`atoi` helpers only when used so non-interactive binaries stay tiny), prefix math/logic (`SUM`/`DIFF`/`PRODUKT`/`QUOSHUNT`/`MOD`/`BIGGR`/`SMALLR`/`BOTH`/`EITHER`/`WON`/`NOT`/`ALL`/`ANY`/`BOTH SAEM`/`DIFFRINT`), `O RLY?`/`YA RLY`/`MEBBE`/`NO WAI`/`OIC` with implicit `IT`, `IM IN YR ... [UPPIN|NERFIN YR ...] [TIL|WILE ...] ... IM OUTTA YR` + `GTFO`, and `HOW IZ I ... FOUND YR ... IF U SAY SO` / `I IZ ... MKAY` functions.
+  - Bundled sample programs in `/SRC/LOL/` (`HELLO.LOL`, `FIZZBUZZ.LOL`, `FIB.LOL`) and verified end-to-end on headless Book8088 86Box (`HELLO.LOL` → x86 `.BIN`, `FIB.LOL` → 6,531 B 8080 `-m80` `.COM` & x86 `.BIN` `fib(0..11)`, `FIZZBUZZ.LOL` → x86 `.BIN` 1..20).
+
+- **CP/M-80 Subsystem Software-Fallback Override (`user/cpm.c`)**:
+  - Added `/s` (or `-s`) CLI flag to `/BIN/CPM.BIN` (`cpm [/s] [/k|/v] <program.com> [args]`) to force the software 8080 interpreter fallback even on NEC V20 CPUs (working around 86Box's buggy V20 `BRKEM` 8080-mode emulation while preserving native V20 hardware execution by default), and allowed combining multiple leading flags cleanly without interfering with absolute paths.
+
+- **Linker Conventional Memory Optimization for Full Toolchain Self-Hosting (`user/ld.c`)**:
+  - Fixed `LD: error: Out of memory reading relocation table` when natively linking multi-segment `CC.EXE` after adding `CC_8080.C` (3 code segments under `SHELL.BIN` → `CC.EXE` → `LD.EXE`).
+  - Replaced temporary `seg_osym` and `seg_orel` MCB allocations in `ld_load_object_at()` with 512-byte streaming chunk buffers (freeing `seg_str` immediately after symbol import), and deferred `seg_mzrels` (16 KB) allocation until `ld_apply_relocs()` (reusing `seg_sympool`'s 16 KB slot when `-m` is not active), saving ~30–40 KB of peak conventional RAM.
+
+- **System Speed Benchmark Utility (`/BIN/SPEED.BIN`, `user/speed.c`, `user/speed_asm.asm`, `Makefile`)**:
+  - Added a Landmark System Speed Test / Norton SI style benchmark utility (`8.9 KB` flat `.BIN`, strict 8086/8087 assembly kernels in `user/speed_asm.asm` + freestanding Open Watcom C UI in `user/speed.c`).
+  - Benchmarks **CPU Integer Speed** (XT 4.77 MHz index & equivalent 8088 MHz, calibrated against cycle-accurate 86Box 8088 @ 8.00 MHz), **8087 FPU Math** (XT-8087 index & KFLOPS, skipped safely when absent), **Conventional RAM** (`rep movsw` 16 KB copy KB/s), **Expanded Memory (EMS)** (16 KB page frame copy KB/s when present), **Video RAM Write** (off-screen CGA/EGA/VGA text page 1 or saved/restored MDA `0xB000` fill KB/s), and **Non-Destructive Disk Sequential Read** (`SYS:` LBA 0..63 KB/s).
+  - Features a full-screen 80×25 CP437 TUI dashboard with snow-free `os_console_write_cell()` rendering, live progress updates, `[R]` re-run / `[Q/ESC]` exit controls, auto-scaling horizontal comparison bar graph (XT/V20/286 ladder vs. 386/486/Pentium ladder), and `/t` text-only mode for serial/headless runs.
+  - Verified on headless Book8088 86Box (Intel 8088 @ 8.00 MHz + 8087, CGA, Lo-tech EMS, XT-IDE): calibrated to `1.7x XT (~8.0 MHz 8088 eq.)`, `1.7x XT (28.2 KFLOPS)`, `647 KB/s` RAM & EMS, `560 KB/s` CGA VRAM, and `48 KB/s` disk read.
 
 - **Intel 8080 / CP/M-80 Backend Phases 3 & 4 — CP/M-80 `LIBC80.LIB` & Full ANSI `LIBCTEST.C` Parity (`libc/cpm_con.c`, `libc/cpm_heap.c`, `libc/cpm_file.c`, `user/ld.c`, `lib/rt80.asm`, `c/libctest.c`, `Makefile`)**:
   - **CP/M 2.2 BDOS Platform HAL (`libc/cpm_con.c`, `libc/cpm_heap.c`, `libc/cpm_file.c`)**: implemented the 3 modular HAL members targeting CP/M 2.2 BDOS — console/exit (BDOS 0/1/2), TPA near-heap bounds (`&_bss_end` .. `[0x0006] - 2048`), and full random-record FCB file I/O (BDOS 15/16/19/22/23/26/33/34/35 with 128-byte record caching and trailing `0x1A` padding trim) — reusing 100% of the target-independent `libc/*.c` core.

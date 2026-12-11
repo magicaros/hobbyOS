@@ -1,0 +1,20 @@
+HAI 1.2
+CAN HAS STDIO?
+BTW FizzBuzz 1..20 in LOLCODE 1.2
+
+I HAS A n ITZ 1
+IM IN YR loop UPPIN YR n TIL BOTH SAEM n AN 21
+    BOTH SAEM MOD OF n AN 15 AN 0
+    O RLY?
+        YA RLY
+            VISIBLE "FIZZBUZZ"
+        MEBBE BOTH SAEM MOD OF n AN 3 AN 0
+            VISIBLE "FIZZ"
+        MEBBE BOTH SAEM MOD OF n AN 5 AN 0
+            VISIBLE "BUZZ"
+        NO WAI
+            VISIBLE n
+    OIC
+IM OUTTA YR loop
+
+KTHXBYE

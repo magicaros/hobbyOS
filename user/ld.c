@@ -518,113 +518,121 @@ static int ld_load_object_at(uint8_t obj_idx, const char *path, const char *disp
 
     g_ld.bss_size = (uint16_t)(g_ld.bss_size + hdr.bss_size);
 
-    /* Allocate temporary MCBs for object's symtab, reltab, strtab */
+    /* Stream symtab & reltab in 512-byte chunks (zero temporary MCBs for sym/rel tables!) */
     symtab_bytes = (uint16_t)(hdr.sym_count * (uint16_t)sizeof(hobo_sym_t));
     reltab_bytes = (uint16_t)(hdr.rel_count * (uint16_t)sizeof(hobo_rel_t));
 
-    if (symtab_bytes > 0) {
-        seg_osym = os_mem_alloc((uint16_t)((symtab_bytes + 15u) >> 4));
-        if (!seg_osym) { ld_error("Out of memory reading symbol table"); return 0; }
-        osyms = (hobo_sym_t __far *)MK_FP(seg_osym, 0);
-        if (!read_chunked(path, (uint8_t __far *)osyms, symtab_bytes, off)) {
-            os_mem_free(seg_osym);
-            ld_error_s("Failed reading symbol table", path);
-            return 0;
-        }
-        off += (uint32_t)symtab_bytes;
-    }
-
-    if (reltab_bytes > 0) {
-        seg_orel = os_mem_alloc((uint16_t)((reltab_bytes + 15u) >> 4));
-        if (!seg_orel) {
-            if (seg_osym) os_mem_free(seg_osym);
-            ld_error("Out of memory reading relocation table");
-            return 0;
-        }
-        orels = (hobo_rel_t __far *)MK_FP(seg_orel, 0);
-        if (!read_chunked(path, (uint8_t __far *)orels, reltab_bytes, off)) {
-            if (seg_osym) os_mem_free(seg_osym);
-            os_mem_free(seg_orel);
-            ld_error_s("Failed reading relocation table", path);
-            return 0;
-        }
-        off += (uint32_t)reltab_bytes;
-    }
-
-    if (hdr.strtab_size > 0) {
+    if (hdr.strtab_size > 0 && hdr.sym_count > 0) {
+        uint32_t str_off = off + (uint32_t)symtab_bytes + (uint32_t)reltab_bytes;
         seg_str = os_mem_alloc((uint16_t)((hdr.strtab_size + 15u) >> 4));
         if (!seg_str) {
-            if (seg_osym) os_mem_free(seg_osym);
-            if (seg_orel) os_mem_free(seg_orel);
             ld_error("Out of memory reading string table");
             return 0;
         }
         strtab = (char __far *)MK_FP(seg_str, 0);
-        if (!read_chunked(path, (uint8_t __far *)strtab, hdr.strtab_size, off)) {
-            if (seg_osym) os_mem_free(seg_osym);
-            if (seg_orel) os_mem_free(seg_orel);
+        if (!read_chunked(path, (uint8_t __far *)strtab, hdr.strtab_size, str_off)) {
             os_mem_free(seg_str);
             ld_error_s("Failed reading string table", path);
             return 0;
         }
     }
 
-    /* Import symbols into merged table */
-    for (i = 0; i < hdr.sym_count; i++) {
-        uint16_t dst_idx = g_ld.sym_count++;
-        ld_sym_t __far *ds = &g_ld.syms[dst_idx];
-        uint16_t noff = osyms[i].name_off;
-
-        ds->name_off = LD_SYM_NO_NAME;
-        if ((osyms[i].flags & (HOBO_SYM_GLOBAL | HOBO_SYM_EXTERN)) &&
-            strtab && noff < hdr.strtab_size) {
-            ds->name_off = ld_intern_sym_name(strtab + noff);
-        }
-        ds->value     = osyms[i].value;
-        ds->final_off = 0;
-        ds->final_seg = 0;
-        ds->section   = osyms[i].section;
-        ds->flags     = osyms[i].flags;
-        ds->obj_idx   = obj_idx;
-        ds->resolved  = 0;
-        ds->next_hash = -1;
-
-        /* Register defined GLOBAL symbols in global hash table */
-        if ((ds->flags & HOBO_SYM_GLOBAL) && !(ds->flags & HOBO_SYM_EXTERN) &&
-            ds->name_off != LD_SYM_NO_NAME) {
-            const char __far *sn = g_ld.sym_names + ds->name_off;
-            int existing = ld_find_global_far(sn);
-            if (existing >= 0) {
-                ld_error_sf("Duplicate global symbol", sn);
-            } else {
-                uint8_t h = hash_far(sn);
-                ds->next_hash = s_glob_head[h];
-                s_glob_head[h] = (int16_t)dst_idx;
+    /* Import symbols into merged table (64 entries = 512 bytes per chunk) */
+    {
+        static hobo_sym_t s_osym_chunk[64];
+        uint16_t sym_done = 0;
+        while (sym_done < hdr.sym_count) {
+            uint16_t n = (uint16_t)(hdr.sym_count - sym_done);
+            uint16_t bytes;
+            if (n > 64u) n = 64u;
+            bytes = (uint16_t)(n * (uint16_t)sizeof(hobo_sym_t));
+            if (!read_chunked(path, (uint8_t __far *)s_osym_chunk, bytes, off)) {
+                if (seg_str) os_mem_free(seg_str);
+                ld_error_s("Failed reading symbol table", path);
+                return 0;
             }
+            off += (uint32_t)bytes;
+            for (i = 0; i < n; i++) {
+                uint16_t dst_idx = g_ld.sym_count++;
+                ld_sym_t __far *ds = &g_ld.syms[dst_idx];
+                uint16_t noff = s_osym_chunk[i].name_off;
+
+                ds->name_off = LD_SYM_NO_NAME;
+                if ((s_osym_chunk[i].flags & (HOBO_SYM_GLOBAL | HOBO_SYM_EXTERN)) &&
+                    strtab && noff < hdr.strtab_size) {
+                    ds->name_off = ld_intern_sym_name(strtab + noff);
+                }
+                ds->value     = s_osym_chunk[i].value;
+                ds->final_off = 0;
+                ds->final_seg = 0;
+                ds->section   = s_osym_chunk[i].section;
+                ds->flags     = s_osym_chunk[i].flags;
+                ds->obj_idx   = obj_idx;
+                ds->resolved  = 0;
+                ds->next_hash = -1;
+
+                /* Register defined GLOBAL symbols in global hash table */
+                if ((ds->flags & HOBO_SYM_GLOBAL) && !(ds->flags & HOBO_SYM_EXTERN) &&
+                    ds->name_off != LD_SYM_NO_NAME) {
+                    const char __far *sn = g_ld.sym_names + ds->name_off;
+                    int existing = ld_find_global_far(sn);
+                    if (existing >= 0) {
+                        ld_error_sf("Duplicate global symbol", sn);
+                    } else {
+                        uint8_t h = hash_far(sn);
+                        ds->next_hash = s_glob_head[h];
+                        s_glob_head[h] = (int16_t)dst_idx;
+                    }
+                }
+            }
+            sym_done = (uint16_t)(sym_done + n);
         }
     }
 
-    /* Import relocations into merged table */
-    for (i = 0; i < hdr.rel_count; i++) {
-        uint16_t ridx = g_ld.rel_count++;
-        ld_rel_t __far *dr = &g_ld.rels[ridx];
-        uint16_t sec_base = (orels[i].section == HOBO_SEC_DATA) ? obj->data_base : obj->text_base;
+    if (seg_str) {
+        os_mem_free(seg_str);
+        seg_str = 0;
+        strtab  = 0;
+    }
 
-        dr->offset  = (uint16_t)(sec_base + orels[i].offset);
-        dr->sym_idx = (uint16_t)(obj->sym_base + orels[i].sym_idx);
-        dr->section = orels[i].section;
-        dr->type    = orels[i].type;
-        dr->addend  = orels[i].addend;
-        dr->obj_idx = obj_idx;
-        dr->pad     = 0;
-        if (dr->sym_idx < g_ld.sym_count) {
-            g_ld.syms[dr->sym_idx].flags |= LD_SYM_REF;
+    /* Import relocations into merged table (64 entries = 512 bytes per chunk) */
+    {
+        static hobo_rel_t s_orel_chunk[64];
+        uint16_t rel_done = 0;
+        while (rel_done < hdr.rel_count) {
+            uint16_t n = (uint16_t)(hdr.rel_count - rel_done);
+            uint16_t bytes;
+            if (n > 64u) n = 64u;
+            bytes = (uint16_t)(n * (uint16_t)sizeof(hobo_rel_t));
+            if (!read_chunked(path, (uint8_t __far *)s_orel_chunk, bytes, off)) {
+                ld_error_s("Failed reading relocation table", path);
+                return 0;
+            }
+            off += (uint32_t)bytes;
+            for (i = 0; i < n; i++) {
+                uint16_t ridx = g_ld.rel_count++;
+                ld_rel_t __far *dr = &g_ld.rels[ridx];
+                uint16_t sec_base = (s_orel_chunk[i].section == HOBO_SEC_DATA) ? obj->data_base : obj->text_base;
+
+                dr->offset  = (uint16_t)(sec_base + s_orel_chunk[i].offset);
+                dr->sym_idx = (uint16_t)(obj->sym_base + s_orel_chunk[i].sym_idx);
+                dr->section = s_orel_chunk[i].section;
+                dr->type    = s_orel_chunk[i].type;
+                dr->addend  = s_orel_chunk[i].addend;
+                dr->obj_idx = obj_idx;
+                dr->pad     = 0;
+                if (dr->sym_idx < g_ld.sym_count) {
+                    g_ld.syms[dr->sym_idx].flags |= LD_SYM_REF;
+                }
+            }
+            rel_done = (uint16_t)(rel_done + n);
         }
     }
 
-    if (seg_str)  os_mem_free(seg_str);
-    if (seg_orel) os_mem_free(seg_orel);
-    if (seg_osym) os_mem_free(seg_osym);
+    (void)seg_osym;
+    (void)seg_orel;
+    (void)osyms;
+    (void)orels;
     return (g_ld.errors == 0);
 }
 
@@ -889,6 +897,22 @@ static int ld_apply_relocs(void) {
     uint16_t i;
     g_ld.mzrel_count = 0;
 
+    /* Allocate MZ relocation table on demand (reusing sympool's 16 KB if no .map) */
+    if (g_ld.fmt == LD_FMT_EXE && !g_ld.seg_mzrels) {
+        uint16_t p_mzrels = (uint16_t)((LD_MAX_MZRELS * (uint16_t)sizeof(mz_reloc_t) + 15u) >> 4);
+        if (!g_ld.do_map && g_ld.seg_sympool) {
+            os_mem_free(g_ld.seg_sympool);
+            g_ld.seg_sympool = 0;
+            g_ld.sym_names   = 0;
+        }
+        g_ld.seg_mzrels = os_mem_alloc(p_mzrels);
+        if (!g_ld.seg_mzrels) {
+            ld_error("Out of memory allocating MZ relocation table");
+            return 0;
+        }
+        g_ld.mzrels = (mz_reloc_t __far *)MK_FP(g_ld.seg_mzrels, 0);
+    }
+
     for (i = 0; i < g_ld.rel_count; i++) {
         ld_rel_t __far *r = &g_ld.rels[i];
         ld_sym_t __far *s = &g_ld.syms[r->sym_idx];
@@ -937,7 +961,7 @@ static int ld_apply_relocs(void) {
             }
             disp = (int16_t)(target_val - (uint16_t)(site_vma + 1u));
             if (disp < -128 || disp > 127) {
-                if (s->name_off != LD_SYM_NO_NAME)
+                if (g_ld.sym_names && s->name_off != LD_SYM_NO_NAME)
                     ld_error_sf("REL8 relocation out of range for symbol", g_ld.sym_names + s->name_off);
                 else
                     ld_error("REL8 relocation out of range for local symbol");
@@ -946,7 +970,7 @@ static int ld_apply_relocs(void) {
             buf[r->offset] = (uint8_t)(disp & 0xFF);
         } else if (r->type == HOBO_REL_SEG16) {
             if (g_ld.fmt != LD_FMT_EXE) {
-                if (s->name_off != LD_SYM_NO_NAME)
+                if (g_ld.sym_names && s->name_off != LD_SYM_NO_NAME)
                     ld_error_sf("SEG16 relocation requires -f exe output", g_ld.sym_names + s->name_off);
                 else
                     ld_error("SEG16 relocation requires -f exe output");
@@ -957,7 +981,7 @@ static int ld_apply_relocs(void) {
                 continue;
             }
             if (g_ld.mzrel_count >= LD_MAX_MZRELS) {
-                ld_error("MZ relocation table full (max 2048)");
+                ld_error("MZ relocation table full (max 4096)");
                 continue;
             }
             buf[r->offset]     = (uint8_t)(s->final_seg & 0xFF);
@@ -1187,17 +1211,16 @@ static int alloc_buffers(void) {
     uint16_t p_syms   = (uint16_t)((LD_MAX_SYMS * (uint16_t)sizeof(ld_sym_t) + 15u) >> 4);
     uint16_t p_spool  = (uint16_t)(LD_SYM_POOL >> 4);
     uint16_t p_rels   = (uint16_t)((LD_MAX_RELS * (uint16_t)sizeof(ld_rel_t) + 15u) >> 4);
-    uint16_t p_mzrels = (uint16_t)((LD_MAX_MZRELS * (uint16_t)sizeof(mz_reloc_t) + 15u) >> 4);
 
     g_ld.seg_text    = os_mem_alloc(p_text);
     g_ld.seg_data    = os_mem_alloc(p_data);
     g_ld.seg_syms    = os_mem_alloc(p_syms);
     g_ld.seg_sympool = os_mem_alloc(p_spool);
     g_ld.seg_rels    = os_mem_alloc(p_rels);
-    g_ld.seg_mzrels  = os_mem_alloc(p_mzrels);
+    g_ld.seg_mzrels  = 0;
 
     if (!g_ld.seg_text || !g_ld.seg_data || !g_ld.seg_syms ||
-        !g_ld.seg_sympool || !g_ld.seg_rels || !g_ld.seg_mzrels) {
+        !g_ld.seg_sympool || !g_ld.seg_rels) {
         os_puts("LD: Out of conventional memory\n");
         return 0;
     }
@@ -1207,7 +1230,7 @@ static int alloc_buffers(void) {
     g_ld.syms      = (ld_sym_t __far *)MK_FP(g_ld.seg_syms, 0);
     g_ld.sym_names = (char __far *)MK_FP(g_ld.seg_sympool, 0);
     g_ld.rels      = (ld_rel_t __far *)MK_FP(g_ld.seg_rels, 0);
-    g_ld.mzrels    = (mz_reloc_t __far *)MK_FP(g_ld.seg_mzrels, 0);
+    g_ld.mzrels    = 0;
 
     g_ld.cseg_count   = 1;
     g_ld.cseg_seg[0]  = g_ld.seg_text;

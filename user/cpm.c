@@ -1778,6 +1778,7 @@ int app_main(void) {
     char prog_name[64];
     const char *tail = 0;
     int i = 0, j = 0;
+    uint8_t force_soft = 0;
     long fsize;
 
     cpm_init_parity();
@@ -1792,12 +1793,15 @@ int app_main(void) {
         } else {
             os_puts("Engine: Intel 8088 Emulation (Software Interpreter Fallback)\n");
         }
-        os_puts("Usage: cpm [/k] <program.com> [arguments]\n");
+        os_puts("Usage: cpm [/s] [/k|/v] <program.com> [arguments]\n");
+        os_puts("  /s   Force software 8080 interpreter (bypass V20 hardware mode)\n");
+        os_puts("  /k   Force Kaypro 2X / ADM-3A terminal mode\n");
+        os_puts("  /v   Force VT52 terminal mode\n");
         return 1;
     }
 
-    /* Check for /k or -k (force Kaypro 2X / ADM-3A) or /v or -v (force VT52) flag */
-    if (args[i] == '/' || args[i] == '-') {
+    /* Parse optional leading flags: /s (software 8080), /k (Kaypro), /v (VT52) */
+    while (args[i] == '/' || args[i] == '-') {
         char opt = args[i + 1];
         if ((opt == 'k' || opt == 'K') && (args[i + 2] == ' ' || args[i + 2] == '\0')) {
             s_term_mode = TERM_MODE_KAYPRO;
@@ -1807,6 +1811,12 @@ int app_main(void) {
             s_term_mode = TERM_MODE_VT52;
             i += 2;
             while (args[i] == ' ') i++;
+        } else if ((opt == 's' || opt == 'S') && (args[i + 2] == ' ' || args[i + 2] == '\0')) {
+            force_soft = 1;
+            i += 2;
+            while (args[i] == ' ') i++;
+        } else {
+            break; /* Likely an absolute path like /BIN/TEST80.COM */
         }
     }
 
@@ -1814,6 +1824,10 @@ int app_main(void) {
         prog_name[j++] = args[i++];
     }
     prog_name[j] = '\0';
+    if (prog_name[0] == '\0') {
+        os_puts("Usage: cpm [/s] [/k|/v] <program.com> [arguments]\n");
+        return 1;
+    }
     while (args[i] == ' ') i++;
     if (args[i]) tail = &args[i];
 
@@ -1858,7 +1872,7 @@ int app_main(void) {
     s_cpm_running = 1;
 
     /* Execute via NEC V20 hardware emulation or 8088 software fallback */
-    if (s_cpu_type == CPU_TYPE_V20) {
+    if (s_cpu_type == CPU_TYPE_V20 && !force_soft) {
         v20_setup_ivt(s_cpm_seg);
         v20_enter_8080(s_cpm_seg);
         v20_restore_ivt();

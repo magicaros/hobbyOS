@@ -10,7 +10,7 @@ CFLAGS := -0 -fpi87 -ms -s -os -zl -ecc -zq -Iinclude -Ibuild
 CFLAGS_MM := -0 -fpi87 -mm -s -os -zl -ecc -zq -zm -Iinclude -Ibuild
 
 KERNEL_OBJS := build/entry.obj build/console.obj build/gfx.obj build/kbd.obj build/mouse.obj build/sound.obj build/mem.obj build/ems.obj build/xms.obj build/fat16.obj build/syscall.obj build/main.obj
-USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/asm80.exe build/ar.exe build/ld.exe build/cc.exe build/debug.bin build/tetris.bin build/pacman.bin
+USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/asm80.exe build/ar.exe build/ld.exe build/cc.exe build/debug.bin build/tetris.bin build/pacman.bin build/speed.bin build/lolc.bin
 KEYMAPS     := build/us.map build/fr.map build/be.map
 
 all: $(IMG)
@@ -155,6 +155,13 @@ build/debug_stub.obj: user/debug_stub.asm
 build/debug.bin: build/crt0.obj build/debug.uobj build/debug_dis.uobj build/debug_stub.obj
 	wlink format raw bin name $@ file { build/crt0.obj build/debug.uobj build/debug_dis.uobj build/debug_stub.obj } order clname CODE clname CONST clname DATA clname BSS clname END
 
+build/speed_asm.obj: user/speed_asm.asm
+	mkdir -p build
+	nasm -f obj $< -o $@
+
+build/speed.bin: build/crt0.obj build/speed.uobj build/speed_asm.obj
+	wlink format raw bin name $@ file { build/crt0.obj build/speed.uobj build/speed_asm.obj } order clname CODE clname CONST clname DATA clname BSS clname END
+
 build/test80.com: tools/gen_test80.py
 	mkdir -p build
 	python3 tools/gen_test80.py $@
@@ -211,7 +218,7 @@ build/sample.vga: tools/gen_vga.py
 	mkdir -p build
 	python3 tools/gen_vga.py $@
 
-$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm build/lib_crt0.o build/lib_crt0_mm.o build/lib_crt0_cpm.o build/libos.lib build/libos_mm.lib build/rt86.lib build/rt86_mm.lib build/rt80.lib build/libc.lib build/libc_mm.lib build/libc80.lib $(LIBC_HDRS) user/asm.h $(wildcard c/*.c) user/volume.c user/keyb.c user/ar.c user/ld.c user/asm.c user/asm_expr.c user/asm_enc.c user/cc.h user/cc.c user/cc_lex.c user/cc_parse.c user/cc_x86.c user/cc_8080.c user/tchain_build.sh
+$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm build/lib_crt0.o build/lib_crt0_mm.o build/lib_crt0_cpm.o build/libos.lib build/libos_mm.lib build/rt86.lib build/rt86_mm.lib build/rt80.lib build/libc.lib build/libc_mm.lib build/libc80.lib $(LIBC_HDRS) user/asm.h $(wildcard c/*.c) $(wildcard lol/*.lol) user/volume.c user/keyb.c user/ar.c user/ld.c user/asm.c user/asm_expr.c user/asm_enc.c user/asm80_enc.c user/cc.h user/cc.c user/cc_lex.c user/cc_parse.c user/cc_x86.c user/cc_8080.c user/tchain_build.sh
 	dd if=/dev/zero of=$@ bs=512 count=20808 status=none
 	/usr/sbin/mkfs.fat -a -F 16 -s 4 -R 1 -f 2 -r 512 -g 4/17 -M 0xF8 -D 0x80 -n "HOBBYOS" $@ >/dev/null
 	python3 tools/fat16.py $@ build/boot.bin \
@@ -290,6 +297,7 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		user/asm.c:/SRC/TCHAIN/ASM.C \
 		user/asm_expr.c:/SRC/TCHAIN/ASM_EXPR.C \
 		user/asm_enc.c:/SRC/TCHAIN/ASM_ENC.C \
+		user/asm80_enc.c:/SRC/TCHAIN/ASM80ENC.C \
 		user/cc.h:/SRC/TCHAIN/CC.H \
 		user/cc.c:/SRC/TCHAIN/CC.C \
 		user/cc_lex.c:/SRC/TCHAIN/CC_LEX.C \
@@ -299,6 +307,11 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		user/tchain_build.sh:/SRC/TCHAIN/BUILD.SH \
 		build/tetris.bin:/BIN/TETRIS.BIN \
 		build/pacman.bin:/BIN/PACMAN.BIN \
+		build/speed.bin:/BIN/SPEED.BIN \
+		build/lolc.bin:/BIN/LOLC.BIN \
+		lol/hello.lol:/SRC/LOL/HELLO.LOL \
+		lol/fizzbuzz.lol:/SRC/LOL/FIZZBUZZ.LOL \
+		lol/fib.lol:/SRC/LOL/FIB.LOL \
 		basic/math.bas:/BASIC/MATH.BAS \
 		basic/sys.bas:/BASIC/SYS.BAS \
 		basic/test1.bas:/BASIC/TEST1.BAS \

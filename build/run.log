@@ -1,5 +1,5 @@
 #
-# 86Box v7.0 logfile, created 2026/12/10 02:08:19
+# 86Box v7.0 logfile, created 2026/12/11 19:10:45
 #
 # Emulator path: /usr/local/bin/
 # Global configuration file: /home/magicben/.local/share/86Box/86box_global.cfg
@@ -68,14 +68,45 @@ Line 2 appended via SYS_FILE_APPEND
   - PICS/ <DIR>
   - MODELS/ <DIR>
   - MUSIC/ <DIR>
-  - BOOT.SH (137 bytes)
+  - BOOT.SH (175 bytes)
   - KEYMAPS/ <DIR>
-  - H1.COM (6114 bytes)
-  - LT80.COM (26724 bytes)
   - DOCS/ <DIR>
 [EXEC] /BIN/HELLO.BIN exited with code 0
-=== RUN H1 + LT80 ===
-=== DONE ===
+Keyboard layout set to FR (/KEYMAPS/FR.MAP)
+Running /BOOT.SH...
+System ready.
+fib(0) = 0
+fib(1) = 1
+fib(2) = 1
+fib(3) = 2
+fib(4) = 3
+fib(5) = 5
+fib(6) = 8
+fib(7) = 13
+fib(8) = 21
+fib(9) = 34
+fib(10) = 55
+fib(11) = 89
+1
+2
+FIZZ
+4
+BUZZ
+FIZZ
+7
+8
+FIZZ
+BUZZ
+11
+FIZZ
+13
+14
+FIZZBUZZ
+16
+17
+FIZZ
+19
+BUZZ
 
 hobbyOS User-Space Shell (/BIN/SHELL.BIN). Type 'help' for commands.
 SYS:/> 
