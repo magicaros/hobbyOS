@@ -1797,10 +1797,12 @@ static int execute_line(char *raw_line, const char *script_args, uint16_t *out_g
     /* Built-ins */
     if (str_eq(cmd, "help")) {
         os_puts("Commands: help, ls [dir|pat], lsdisk, cd <dir>, pwd, mkdir <dir>, rmdir <dir>,\n");
-        os_puts("          cat <file>, more [file], tree [path] [/f] [/a], write [-a] [file] \"<text>\",\n");
-        os_puts("          cp <src> <dst>, mv <s> <d>, rm <p>, edit <file>, forth, volume, play,\n");
-        os_puts("          set [VAR=VAL], echo [text|on|off], keyb [us|fr|be], mem, cls, time <cmd>,\n");
-        os_puts("          format, fdisk, chkdsk, ramdisk, har, sam, gfxdemo, view, zcode, fm, mouse, diskchange, <DEV:>\n");
+        os_puts("          cat <file>, more [file], tree [path] [/f] [/a],\n");
+        os_puts("          write [-a] [file] \"<text>\", cp <src> <dst>, mv <s> <d>, rm <p>,\n");
+        os_puts("          edit <file>, forth, volume, play, set [VAR=VAL], echo [text|on|off],\n");
+        os_puts("          keyb [us|fr|be], mem, cls, time <cmd>, format, fdisk, chkdsk,\n");
+        os_puts("          ramdisk, har, sam, gfxdemo, view, zcode, fm, mouse,\n");
+        os_puts("          diskchange, <DEV:>\n"); 
         os_puts("Redirection: <cmd> > <file>, <cmd> >> <file>, <cmd> < <file>, <cmd1> | <cmd2>\n");
     } else if (str_eq(cmd, "set")) {
         cmd_set(rest);

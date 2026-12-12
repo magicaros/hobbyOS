@@ -10,7 +10,7 @@ CFLAGS := -0 -fpi87 -ms -s -os -zl -ecc -zq -Iinclude -Ibuild
 CFLAGS_MM := -0 -fpi87 -mm -s -os -zl -ecc -zq -zm -Iinclude -Ibuild
 
 KERNEL_OBJS := build/entry.obj build/console.obj build/gfx.obj build/kbd.obj build/mouse.obj build/sound.obj build/mem.obj build/ems.obj build/xms.obj build/fat16.obj build/syscall.obj build/main.obj
-USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/asm80.exe build/ar.exe build/ld.exe build/cc.exe build/debug.bin build/tetris.bin build/pacman.bin build/speed.bin build/lolc.bin
+USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/asm80.exe build/ar.exe build/ld.exe build/cc.exe build/debug.bin build/tetris.bin build/pacman.bin build/speed.bin build/lolc.bin build/geos.exe
 KEYMAPS     := build/us.map build/fr.map build/be.map
 
 all: $(IMG)
@@ -62,6 +62,10 @@ build/%.uobj_mm: user/%.c include/hobbyos.h
 
 build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm build/asm80_enc.uobj_mm build/ar.uobj_mm build/ld.uobj_mm: user/asm.h
 build/cc.uobj_mm build/cc_lex.uobj_mm build/cc_parse.uobj_mm build/cc_x86.uobj_mm build/cc_8080.uobj_mm: user/cc.h
+build/geos.uobj_mm build/geos_gfx.uobj_mm build/geos_vlir.uobj_mm build/geos_ui.uobj_mm build/geos_da.uobj_mm: user/geos.h
+
+build/geos.exe: build/crt0_mz.obj build/geos.uobj_mm build/geos_gfx.uobj_mm build/geos_vlir.uobj_mm build/geos_ui.uobj_mm build/geos_da.uobj_mm
+	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/geos.uobj_mm build/geos_gfx.uobj_mm build/geos_vlir.uobj_mm build/geos_ui.uobj_mm build/geos_da.uobj_mm }
 
 build/asm.exe: build/crt0_mz.obj build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm
 	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm }
@@ -281,6 +285,7 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		c/p2btest.c:/SRC/C/P2BTEST.C \
 		c/fartest.c:/SRC/C/FARTEST.C \
 		c/libctest.c:/SRC/C/LIBCTEST.C \
+		c/pi.c:/SRC/C/PI.C\
 		user/keyb.c:/SRC/C/KEYB.C \
 		user/volume.c:/SRC/C/VOLUME.C \
 		asm/defs.inc:/SRC/ASM/DEFS.INC \
@@ -309,6 +314,7 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		build/pacman.bin:/BIN/PACMAN.BIN \
 		build/speed.bin:/BIN/SPEED.BIN \
 		build/lolc.bin:/BIN/LOLC.BIN \
+		build/geos.exe:/BIN/GEOS.EXE \
 		lol/hello.lol:/SRC/LOL/HELLO.LOL \
 		lol/fizzbuzz.lol:/SRC/LOL/FIZZBUZZ.LOL \
 		lol/fib.lol:/SRC/LOL/FIB.LOL \
