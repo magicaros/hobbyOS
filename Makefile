@@ -10,7 +10,8 @@ CFLAGS := -0 -fpi87 -ms -s -os -zl -ecc -zq -Iinclude -Ibuild
 CFLAGS_MM := -0 -fpi87 -mm -s -os -zl -ecc -zq -zm -Iinclude -Ibuild
 
 KERNEL_OBJS := build/entry.obj build/console.obj build/gfx.obj build/kbd.obj build/mouse.obj build/sound.obj build/mem.obj build/ems.obj build/xms.obj build/fat16.obj build/syscall.obj build/main.obj
-USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/asm80.exe build/ar.exe build/ld.exe build/cc.exe build/debug.bin build/tetris.bin build/pacman.bin build/speed.bin build/lolc.bin build/geos.exe build/desktop.geo build/geopaint.geo
+USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/asm80.exe build/ar.exe build/ld.exe build/cc.exe build/debug.bin build/tetris.bin build/pacman.bin build/speed.bin build/lolc.bin build/geos.exe build/desktop.geo build/geopaint.geo build/geowrite.geo
+GEOS_FONTS  := build/bsw.fnt build/roma.fnt build/mono.fnt build/title.fnt
 KEYMAPS     := build/us.map build/fr.map build/be.map
 
 all: $(IMG)
@@ -75,19 +76,33 @@ build/geos_gfx.uobj_mm build/geos_vlir.uobj_mm build/geos_ui.uobj_mm build/geos_
 build/geos.exe: build/crt0_mz.obj build/geos_int60.obj build/geos_kernal.uobj_mm build/geos_gfx.uobj_mm build/geos_vlir.uobj_mm build/geos_ui.uobj_mm build/geos_da.uobj_mm
 	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/geos_int60.obj build/geos_kernal.uobj_mm build/geos_gfx.uobj_mm build/geos_vlir.uobj_mm build/geos_ui.uobj_mm build/geos_da.uobj_mm }
 
+build/crt0_geo.obj: user/crt0_geo.asm
+	mkdir -p build
+	nasm -f obj $< -o $@
+
 build/geos_desktop.uobj_mm: user/geos_desktop.c include/hobbyos.h user/geos.h user/geos_api.h
 	mkdir -p build
 	wcc $(CFLAGS_MM) $< -fo=$@
 
-build/desktop.geo: build/crt0_mz.obj build/geos_desktop.uobj_mm
-	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/geos_desktop.uobj_mm }
+build/desktop.geo: build/crt0_geo.obj build/geos_desktop.uobj_mm
+	wlink format dos name $@ option start=_ustart file { build/crt0_geo.obj build/geos_desktop.uobj_mm }
 
 build/geopaint.uobj_mm: user/geopaint.c include/hobbyos.h user/geos.h user/geos_api.h
 	mkdir -p build
 	wcc $(CFLAGS_MM) $< -fo=$@
 
-build/geopaint.geo: build/crt0_mz.obj build/geopaint.uobj_mm
-	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/geopaint.uobj_mm }
+build/geopaint.geo: build/crt0_geo.obj build/geopaint.uobj_mm
+	wlink format dos name $@ option start=_ustart file { build/crt0_geo.obj build/geopaint.uobj_mm }
+
+build/geowrite.uobj_mm: user/geowrite.c include/hobbyos.h user/geos.h user/geos_api.h
+	mkdir -p build
+	wcc $(CFLAGS_MM) $< -fo=$@
+
+build/geowrite.geo: build/crt0_geo.obj build/geowrite.uobj_mm
+	wlink format dos name $@ option start=_ustart file { build/crt0_geo.obj build/geowrite.uobj_mm }
+
+$(GEOS_FONTS): tools/gen_geos_fonts.py
+	python3 tools/gen_geos_fonts.py build
 
 build/asm.exe: build/crt0_mz.obj build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm
 	wlink format dos name $@ option start=_ustart file { build/crt0_mz.obj build/asm.uobj_mm build/asm_expr.uobj_mm build/asm_enc.uobj_mm }
@@ -244,7 +259,7 @@ build/sample.vga: tools/gen_vga.py
 	mkdir -p build
 	python3 tools/gen_vga.py $@
 
-$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm build/lib_crt0.o build/lib_crt0_mm.o build/lib_crt0_cpm.o build/libos.lib build/libos_mm.lib build/rt86.lib build/rt86_mm.lib build/rt80.lib build/libc.lib build/libc_mm.lib build/libc80.lib $(LIBC_HDRS) user/asm.h $(wildcard c/*.c) $(wildcard lol/*.lol) user/volume.c user/keyb.c user/ar.c user/ld.c user/asm.c user/asm_expr.c user/asm_enc.c user/asm80_enc.c user/cc.h user/cc.c user/cc_lex.c user/cc_parse.c user/cc_x86.c user/cc_8080.c user/tchain_build.sh
+$(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) $(GEOS_FONTS) build/sam.mdl $(MUSIC_FILES) build/sample.cga build/sample.pcx build/sample.vga games/zork1.z3 boot.sh tools/fat16.py build/test80.com $(wildcard basic/*.bas) $(wildcard asm/*) user/forth.asm build/lib_crt0.o build/lib_crt0_mm.o build/lib_crt0_cpm.o build/libos.lib build/libos_mm.lib build/rt86.lib build/rt86_mm.lib build/rt80.lib build/libc.lib build/libc_mm.lib build/libc80.lib $(LIBC_HDRS) user/asm.h $(wildcard c/*.c) $(wildcard lol/*.lol) user/volume.c user/keyb.c user/ar.c user/ld.c user/asm.c user/asm_expr.c user/asm_enc.c user/asm80_enc.c user/cc.h user/cc.c user/cc_lex.c user/cc_parse.c user/cc_x86.c user/cc_8080.c user/tchain_build.sh
 	dd if=/dev/zero of=$@ bs=512 count=20808 status=none
 	/usr/sbin/mkfs.fat -a -F 16 -s 4 -R 1 -f 2 -r 512 -g 4/17 -M 0xF8 -D 0x80 -n "HOBBYOS" $@ >/dev/null
 	python3 tools/fat16.py $@ build/boot.bin \
@@ -339,6 +354,11 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) build/sam.mdl $(
 		build/geos.exe:/BIN/GEOS.EXE \
 		build/desktop.geo:/GEOS/DESKTOP.GEO \
 		build/geopaint.geo:/GEOS/APPS/GEOPAINT.GEO \
+		build/geowrite.geo:/GEOS/APPS/GEOWRITE.GEO \
+		build/bsw.fnt:/GEOS/FONTS/BSW.FNT \
+		build/roma.fnt:/GEOS/FONTS/ROMA.FNT \
+		build/mono.fnt:/GEOS/FONTS/MONO.FNT \
+		build/title.fnt:/GEOS/FONTS/TITLE.FNT \
 		lol/hello.lol:/SRC/LOL/HELLO.LOL \
 		lol/fizzbuzz.lol:/SRC/LOL/FIZZBUZZ.LOL \
 		lol/fib.lol:/SRC/LOL/FIB.LOL \

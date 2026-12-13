@@ -91,6 +91,7 @@
 #define KEY_F3          0x3D00
 #define KEY_F4          0x3E00
 #define KEY_F5          0x3F00
+#define KEY_F9          0x4300
 #define KEY_F10         0x4400
 
 /* Rectangle */

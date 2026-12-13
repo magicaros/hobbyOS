@@ -63,10 +63,11 @@ static void u32_str(uint32_t v, char *o) {
 /* Command IDs */
 #define CMD_ABOUT        101
 #define CMD_APP_PAINT    102
-#define CMD_DA_NOTEPAD   103
-#define CMD_DA_CALC      104
-#define CMD_DA_SYSINFO   105
-#define CMD_QUIT         106
+#define CMD_APP_WRITE    103
+#define CMD_DA_NOTEPAD   104
+#define CMD_DA_CALC      105
+#define CMD_DA_SYSINFO   106
+#define CMD_QUIT         107
 
 #define CMD_FILE_OPEN    201
 #define CMD_FILE_INFO    202
@@ -89,6 +90,7 @@ static const geos_fmenu_item_t s_menu_os[] = {
     { "About GEOS...",  CMD_ABOUT,      1 },
     { 0,                0,              0 },
     { "geoPaint",       CMD_APP_PAINT,  1 },
+    { "geoWrite",       CMD_APP_WRITE,  1 },
     { "Note Pad",       CMD_DA_NOTEPAD, 1 },
     { "Calculator",     CMD_DA_CALC,    1 },
     { "System Info",    CMD_DA_SYSINFO, 1 },
@@ -124,7 +126,7 @@ static const geos_fmenu_item_t s_menu_scrap[] = {
 };
 
 static geos_fmenu_t s_menus[5] = {
-    { "hobbyOS", 0, 0, 8, s_menu_os    },
+    { "hobbyOS", 0, 0, 9, s_menu_os    },
     { "File",    0, 0, 7, s_menu_file  },
     { "View",    0, 0, 4, s_menu_view  },
     { "Disk",    0, 0, 2, s_menu_disk  },
@@ -428,7 +430,7 @@ static void draw_desktop_all(void) {
         g_api->draw_text(TRAY_X + TRAY_W - g_api->text_width(rb) - 8, TRAY_Y + 5, rb, 0);
     }
     g_api->draw_text_clip(TRAY_X + 8, TRAY_Y + 15, TRAY_W - 16,
-                          "F1:NotePad  F2:Calc  F3:SysInfo  F4:geoPaint  F10:Menu  Enter:Open", 0);
+                          "F1:Note F2:Calc F3:Info F4:Paint F5:Write F9:Tasks F10:Menu", 0);
 
     g_api->bg_capture_all();
     g_api->flush();
@@ -437,13 +439,21 @@ static void draw_desktop_all(void) {
 static int launch_geo(const char *path, const char *args) {
     save_session();
     g_api->exec_geo(path, args);
-    return 1; /* Exit DESKTOP.GEO so GEOS.EXE supervisor launches target seamlessly */
+    /* Resumed here after switching back from or closing the .GEO app! */
+    load_drives();
+    load_directory(1);
+    draw_desktop_all();
+    return 0;
 }
 
 static int launch_cli(const char *path, const char *args) {
     save_session();
     g_api->exec_cli(path, args);
-    return 1;
+    /* Resumed here after CLI app returns! */
+    load_drives();
+    load_directory(1);
+    draw_desktop_all();
+    return 0;
 }
 
 static int open_selected(void) {
@@ -472,9 +482,13 @@ static int open_selected(void) {
     if (ends_with_ci(e->name, ".GEO")) {
         return launch_geo(full, "");
     } else if (ends_with_ci(e->name, ".VLR")) {
-        if (g_api->vlir_read_header(full, (vlir_header_t __far *)&s_vlir_hdr) == 0 &&
-            s_vlir_hdr.file_type == VLIR_TYPE_PAINT) {
-            return launch_geo("/GEOS/APPS/GEOPAINT.GEO", full);
+        if (g_api->vlir_read_header(full, (vlir_header_t __far *)&s_vlir_hdr) == 0) {
+            if (s_vlir_hdr.file_type == VLIR_TYPE_PAINT) {
+                return launch_geo("/GEOS/APPS/GEOPAINT.GEO", full);
+            }
+            if (s_vlir_hdr.file_type == VLIR_TYPE_WRITE) {
+                return launch_geo("/GEOS/APPS/GEOWRITE.GEO", full);
+            }
         }
         g_api->da_notepad(full);
     } else if (ends_with_ci(e->name, ".TXT") || ends_with_ci(e->name, ".MD") ||
@@ -538,6 +552,8 @@ static int dispatch_command(uint16_t cmd) {
         break;
     case CMD_APP_PAINT:
         return launch_geo("/GEOS/APPS/GEOPAINT.GEO", "");
+    case CMD_APP_WRITE:
+        return launch_geo("/GEOS/APPS/GEOWRITE.GEO", "");
     case CMD_DA_NOTEPAD:
         g_api->da_notepad(0);
         load_directory(1);
@@ -696,7 +712,7 @@ void app_main(void) {
 
     if (self_test) {
         g_api->cursor_hide();
-        os_exit(0);
+        g_api->app_exit(0);
     }
 
     while (1) {
@@ -915,6 +931,7 @@ void app_main(void) {
             else if (key == KEY_F2)   { dispatch_command(CMD_DA_CALC); }
             else if (key == KEY_F3)   { dispatch_command(CMD_DA_SYSINFO); }
             else if (key == KEY_F4)   { if (dispatch_command(CMD_APP_PAINT)) break; }
+            else if (key == KEY_F5)   { if (dispatch_command(CMD_APP_WRITE)) break; }
             else if (key == KEY_ENTER){ if (open_selected()) break; }
             else if (key == KEY_BACKSPACE) {
                 if (os_chdir("..") == 0) { load_directory(0); draw_desktop_all(); }
@@ -955,5 +972,5 @@ void app_main(void) {
 exit_desktop:
     save_session();
     g_api->cursor_hide();
-    os_exit(0);
+    g_api->app_exit(0);
 }

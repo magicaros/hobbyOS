@@ -131,7 +131,9 @@ static uint8_t  s_tool = TOOL_PEN;
 static uint8_t  s_pat  = PAT_BLACK;
 static uint8_t  s_brush = 1;
 static char     s_file_path[80];
-static uint16_t s_undo_seg = 0;
+
+/* 1-level Undo buffer inside DGROUP BSS (auto-swapped with task!) */
+static uint8_t  s_undo_buf[CV_TOTAL_B];
 
 /* Marquee selection box (canvas coordinates) */
 static uint8_t  s_has_sel = 0;
@@ -144,30 +146,22 @@ static uint8_t  s_strip_buf[2800];
  * Canvas Undo, Pattern & Drawing Helpers
  * ========================================================================= */
 static void canvas_save_undo(void) {
-    uint8_t __far *fb;
-    uint8_t __far *ub;
+    uint8_t __far *fb = g_api->fb_ptr();
     uint16_t y, x;
-    if (!s_undo_seg) return;
-    fb = g_api->fb_ptr();
-    ub = (uint8_t __far *)MK_FP(s_undo_seg, 0);
     for (y = 0; y < CV_H; y++) {
         uint16_t foff = (uint16_t)(((CV_Y + y) << 6) + ((CV_Y + y) << 4) + (CV_X >> 3));
         uint16_t uoff = (uint16_t)(y * CV_STRIDE);
-        for (x = 0; x < CV_STRIDE; x++) ub[uoff + x] = fb[foff + x];
+        for (x = 0; x < CV_STRIDE; x++) s_undo_buf[uoff + x] = fb[foff + x];
     }
 }
 
 static void canvas_restore_undo(void) {
-    uint8_t __far *fb;
-    uint8_t __far *ub;
+    uint8_t __far *fb = g_api->fb_ptr();
     uint16_t y, x;
-    if (!s_undo_seg) return;
-    fb = g_api->fb_ptr();
-    ub = (uint8_t __far *)MK_FP(s_undo_seg, 0);
     for (y = 0; y < CV_H; y++) {
         uint16_t foff = (uint16_t)(((CV_Y + y) << 6) + ((CV_Y + y) << 4) + (CV_X >> 3));
         uint16_t uoff = (uint16_t)(y * CV_STRIDE);
-        for (x = 0; x < CV_STRIDE; x++) fb[foff + x] = ub[uoff + x];
+        for (x = 0; x < CV_STRIDE; x++) fb[foff + x] = s_undo_buf[uoff + x];
     }
     g_api->dirty_add(CV_X, CV_Y, CV_W, CV_H);
     g_api->flush();
@@ -298,14 +292,13 @@ static void cv_flood_fill(int16_t sx, int16_t sy) {
     }
 
     /* Pass 2: apply dither/hatch pattern to every pixel flipped vs undo snapshot */
-    if (s_pat != PAT_BLACK && s_pat != PAT_WHITE && s_undo_seg) {
-        const uint8_t __far *ub = (const uint8_t __far *)MK_FP(s_undo_seg, 0);
+    if (s_pat != PAT_BLACK && s_pat != PAT_WHITE) {
         int16_t x, y;
         for (y = min_y; y <= max_y; y++) {
             uint16_t urow = (uint16_t)((uint16_t)(y - CV_Y) * CV_STRIDE);
             for (x = min_x; x <= max_x; x++) {
                 uint16_t cx = (uint16_t)(x - CV_X);
-                uint8_t old_v = (ub[urow + (cx >> 3)] & (0x80 >> (cx & 7))) ? 1 : 0;
+                uint8_t old_v = (s_undo_buf[urow + (cx >> 3)] & (0x80 >> (cx & 7))) ? 1 : 0;
                 if (g_api->getpixel(x, y) != old_v) {
                     g_api->putpixel(x, y, pat_pixel(s_pat, x, y));
                 }
@@ -559,7 +552,6 @@ void app_main(void) {
         os_exit(1);
     }
 
-    s_undo_seg = os_mem_alloc(CV_PARAS);
     s_file_path[0] = '\0';
 
     if (args && args[0] == '/' && (args[1] == 't' || args[1] == 'T')) {
@@ -581,7 +573,7 @@ void app_main(void) {
         g_api->rect_fill(CV_X + 20, CV_Y + 20, 40, 20, PAT_GRAY50);
         cv_draw_circle(CV_X + 120, CV_Y + 60, 24);
         g_api->flush();
-        if (save_vlir_painting(tp) != 0) { os_exit(1); }
+        if (save_vlir_painting(tp) != 0) { g_api->app_exit(1); }
         g_api->rect_fill(CV_X, CV_Y, CV_W, CV_H, PAT_WHITE);
         load_vlir_painting(tp);
         os_file_delete(tp);
@@ -589,11 +581,10 @@ void app_main(void) {
         copy_sel_to_photo_scrap(0);
         if (g_api->scrap_read_photo(&pw, &ph, (uint8_t __far *)s_strip_buf, sizeof(s_strip_buf)) <= 0 ||
             pw != 32 || ph != 16) {
-            os_exit(1);
+            g_api->app_exit(1);
         }
         g_api->cursor_hide();
-        if (s_undo_seg) os_mem_free(s_undo_seg);
-        os_exit(0);
+        g_api->app_exit(0);
     }
 
     while (1) {
@@ -745,6 +736,5 @@ void app_main(void) {
 
 quit_paint:
     g_api->cursor_hide();
-    if (s_undo_seg) os_mem_free(s_undo_seg);
-    os_exit(0);
+    g_api->app_exit(0);
 }

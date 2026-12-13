@@ -21,8 +21,9 @@
 #define GEOS_API_MAGIC_ACK  0x4F53  /* 'OS' */
 #define GEOS_API_VERSION    1
 
-/* Extra VLIR file type for geoPaint bitmaps */
+/* Extra VLIR file types for native GEOS apps */
 #define VLIR_TYPE_PAINT     6
+#define VLIR_TYPE_WRITE     7
 
 /* Far menu descriptor for cross-segment DoMenu calls */
 typedef struct {
@@ -134,16 +135,38 @@ typedef struct {
     void (__far __cdecl *da_sysinfo)(void);
     void (__far __cdecl *da_view_text)(const char __far *path);
 
-    /* Supervisor handoff & resident session state */
+    /* Supervisor handoff, cooperative task switching & session state */
     geos_session_t __far * (__far __cdecl *get_session)(void);
     void (__far __cdecl *exec_geo)(const char __far *geo_path, const char __far *args);
     void (__far __cdecl *exec_cli)(const char __far *prog_path, const char __far *args);
     void (__far __cdecl *request_quit)(void);
+    void (__far __cdecl *app_exit)(uint8_t code);
+    void (__far __cdecl *open_task_switcher)(void);
+    uint8_t (__far __cdecl *task_count)(void);
 } geos_api_t;
 
-/* Assembly IVT hook helpers (linked into resident GEOS.EXE) */
+/* Cooperative Task Switcher context & yield reasons */
+#define TASK_YIELD_EXIT     1
+#define TASK_YIELD_SWITCH   2
+#define TASK_YIELD_EXEC_GEO 3
+#define TASK_YIELD_EXEC_CLI 4
+#define TASK_YIELD_QUIT     5
+
+typedef struct {
+    uint16_t cs;
+    uint16_t ip;
+    uint16_t ss;
+    uint16_t sp;
+    uint16_t es;
+    uint8_t  is_resumed;
+    uint8_t  pad;
+} geos_task_ctx_t;
+
+/* Assembly IVT hook & task context-switch helpers (linked into GEOS.EXE) */
 extern void __cdecl geos_int60_install(uint16_t api_seg, uint16_t api_off, uint16_t api_sp);
 extern void __cdecl geos_int60_uninstall(void);
+extern uint16_t __cdecl geos_task_resume(geos_task_ctx_t *ctx);
+extern void __cdecl geos_task_yield(uint16_t reason, geos_task_ctx_t *save_ctx);
 
 #ifdef __WATCOMC__
 /* Client-side helper for .GEO / .DA apps to discover resident GEOS.EXE */

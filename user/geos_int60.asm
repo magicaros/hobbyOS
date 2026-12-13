@@ -16,6 +16,8 @@ segment _TEXT class=CODE
 
 global _geos_int60_install
 global _geos_int60_uninstall
+global _geos_task_resume
+global _geos_task_yield
 
 s_geos_ds:   dw 0
 s_api_off:   dw 0
@@ -23,6 +25,10 @@ s_api_sp:    dw 0
 s_old_off:   dw 0
 s_old_seg:   dw 0
 s_installed: db 0
+s_kernal_ss: dw 0
+s_kernal_sp: dw 0
+s_caller_ss: dw 0
+s_caller_sp: dw 0
 
 ; INT 0x60 ISR:
 ; In:  AX = 0x4745 ('GE')
@@ -106,6 +112,8 @@ _geos_int60_uninstall:
 _geos_thunk_common:
     mov dx, ss
     mov ax, sp
+    mov [cs:s_caller_ss], dx
+    mov [cs:s_caller_sp], ax
     mov bx, [cs:s_geos_ds]
 
     cli
@@ -233,3 +241,93 @@ API_THUNK get_session,      0
 API_THUNK exec_geo,         4
 API_THUNK exec_cli,         4
 API_THUNK request_quit,     0
+API_THUNK app_exit,         1
+API_THUNK open_task_switcher, 0
+API_THUNK task_count,       0
+
+; =========================================================================
+; Cooperative Task Switcher: Resume & Yield
+; geos_task_ctx_t layout:
+;   +0: cs, +2: ip, +4: ss, +6: sp, +8: es, +10: is_resumed
+; =========================================================================
+
+; uint16_t __far __cdecl geos_task_resume(geos_task_ctx_t *ctx)
+_geos_task_resume:
+    push bp
+    mov bp, sp
+    push si
+    push di
+    push ds
+    push es
+
+    mov [cs:s_kernal_ss], ss
+    mov [cs:s_kernal_sp], sp
+
+    mov si, [bp+6]          ; SI = ctx (near ptr in GEOS_DS)
+    mov al, [si+10]         ; is_resumed?
+    mov bx, [si+4]          ; task SS
+    mov cx, [si+6]          ; task SP
+
+    test al, al
+    jnz .resume_suspended
+
+    ; Fresh task launch: push CS:IP on task stack, set ES=DS=PSP, retf
+    mov dx, [si+0]          ; task CS
+    mov ax, [si+2]          ; task IP
+    mov di, [si+8]          ; task ES (PSP seg)
+    cli
+    mov ss, bx
+    mov sp, cx
+    sti
+    push dx
+    push ax
+    mov es, di
+    mov ds, di
+    xor ax, ax
+    xor bx, bx
+    xor cx, cx
+    xor dx, dx
+    xor si, si
+    xor di, di
+    xor bp, bp
+    retf
+
+.resume_suspended:
+    ; Suspended task inside _geos_thunk_common: restore task SS:SP & pop regs
+    cli
+    mov ss, bx
+    mov sp, cx
+    sti
+    pop es
+    pop ds
+    pop di
+    pop si
+    pop bp
+    xor ax, ax
+    xor dx, dx
+    retf
+
+; void __far __cdecl geos_task_yield(uint16_t reason, geos_task_ctx_t *save_ctx)
+_geos_task_yield:
+    push bp
+    mov bp, sp
+    mov ax, [bp+6]          ; AX = reason
+    mov si, [bp+8]          ; SI = save_ctx (near ptr in GEOS_DS, or 0)
+    test si, si
+    jz .no_save
+    mov bx, [cs:s_caller_ss]
+    mov [si+4], bx          ; save_ctx->ss
+    mov bx, [cs:s_caller_sp]
+    mov [si+6], bx          ; save_ctx->sp
+    mov byte [si+10], 1     ; save_ctx->is_resumed = 1
+.no_save:
+    cli
+    mov ss, [cs:s_kernal_ss]
+    mov sp, [cs:s_kernal_sp]
+    sti
+    pop es
+    pop ds
+    pop di
+    pop si
+    pop bp
+    retf
