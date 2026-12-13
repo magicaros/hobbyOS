@@ -69,6 +69,10 @@
 #define ICON_COUNT      13
 
 /* Keyboard special codes (match kernel/kbd.c) */
+#define KEY_CTRL_A      0x0001
+#define KEY_CTRL_C      0x0003
+#define KEY_CTRL_V      0x0016
+#define KEY_CTRL_X      0x0018
 #define KEY_ESC         0x001B
 #define KEY_ENTER       0x000D
 #define KEY_BACKSPACE   0x0008
@@ -213,6 +217,7 @@ void    geos_draw_text_clip(int16_t x, int16_t y, int16_t max_w,
 void     geos_cursor_show(void);
 void     geos_cursor_hide(void);
 void     geos_cursor_move(int16_t nx, int16_t ny);
+void     geos_cursor_set_icon(const uint8_t *icon24x21);
 void     geos_input_poll(uint16_t *out_key, uint8_t *out_click, uint8_t *out_rclick);
 uint32_t geos_get_ticks(void);
 

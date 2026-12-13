@@ -73,37 +73,89 @@ static void np_save_page(const char *path, uint8_t page, uint16_t len) {
     vlir_write_record(path, page, (const void __far *)s_np_buf, len);
 }
 
-static void np_render_text(int16_t x, int16_t y, int16_t w, int16_t h, const char *txt) {
-    int16_t cx = x, cy = y;
-    const char *p = txt;
+static void np_delete_range(uint16_t *len, uint16_t *cur, uint16_t *anchor) {
+    uint16_t s0 = (*cur < *anchor) ? *cur : *anchor;
+    uint16_t s1 = (*cur > *anchor) ? *cur : *anchor;
+    uint16_t diff = s1 - s0;
+    uint16_t i;
+    if (diff == 0) return;
+    for (i = s0; i + diff <= *len; i++) {
+        s_np_buf[i] = s_np_buf[i + diff];
+    }
+    *len -= diff;
+    *cur = s0;
+    *anchor = s0;
+}
 
-    geos_rect_fill(x - 2, y - 2, w + 4, h + 4, PAT_WHITE);
-    while (*p && cy + GEOS_FONT_H <= y + h) {
-        if (*p == '\n' || *p == '\r') {
+static uint16_t np_hit_char(int16_t x, int16_t y, int16_t w, int16_t h,
+                            const char *txt, uint16_t len, int16_t mx, int16_t my) {
+    int16_t cx = x, cy = y;
+    uint16_t i;
+    for (i = 0; i < len && cy + GEOS_FONT_H <= y + h; i++) {
+        char c = txt[i];
+        if (c == '\n' || c == '\r') {
+            if (my < cy + GEOS_FONT_H + 1) return i;
             cx = x;
             cy += GEOS_FONT_H + 1;
-            if (*p == '\r' && p[1] == '\n') p++;
-            p++;
+            continue;
+        }
+        {
+            int16_t cw = geos_char_width(c);
+            if (cx + cw > x + w) {
+                if (my < cy + GEOS_FONT_H + 1) return i;
+                cx = x;
+                cy += GEOS_FONT_H + 1;
+            }
+            if (my >= cy && my < cy + GEOS_FONT_H + 1 && mx < cx + (cw >> 1)) {
+                return i;
+            }
+            cx += cw;
+        }
+    }
+    return len;
+}
+
+static void np_render_text(int16_t x, int16_t y, int16_t w, int16_t h,
+                           const char *txt, uint16_t len, uint16_t cur, uint16_t anchor) {
+    int16_t cx = x, cy = y;
+    int16_t caret_x = x, caret_y = y;
+    uint16_t s0 = (cur < anchor) ? cur : anchor;
+    uint16_t s1 = (cur > anchor) ? cur : anchor;
+    uint16_t i;
+
+    geos_rect_fill(x - 2, y - 2, w + 4, h + 4, PAT_WHITE);
+    for (i = 0; i < len && cy + GEOS_FONT_H <= y + h; i++) {
+        char c = txt[i];
+        if (i == cur) { caret_x = cx; caret_y = cy; }
+        if (c == '\n' || c == '\r') {
+            cx = x;
+            cy += GEOS_FONT_H + 1;
             continue;
         }
         {
             char tmp[2];
             int16_t cw;
-            tmp[0] = *p++;
+            tmp[0] = c;
             tmp[1] = '\0';
-            cw = geos_char_width(tmp[0]);
+            cw = geos_char_width(c);
             if (cx + cw > x + w) {
                 cx = x;
                 cy += GEOS_FONT_H + 1;
                 if (cy + GEOS_FONT_H > y + h) break;
+                if (i == cur) { caret_x = cx; caret_y = cy; }
             }
-            geos_draw_text(cx, cy, tmp, 0);
+            if (i >= s0 && i < s1) {
+                geos_rect_fill(cx, cy - 1, cw, GEOS_FONT_H + 1, PAT_BLACK);
+                geos_draw_text(cx, cy, tmp, 1);
+            } else {
+                geos_draw_text(cx, cy, tmp, 0);
+            }
             cx += cw;
         }
     }
-    /* Caret bar */
-    if (cy + 8 <= y + h && cx + 2 <= x + w) {
-        geos_vline(cx + 1, cy, 8, 0);
+    if (cur == len) { caret_x = cx; caret_y = cy; }
+    if (s0 == s1 && caret_y + 8 <= y + h && caret_x + 2 <= x + w) {
+        geos_vline(caret_x, caret_y, 8, 0);
     }
 }
 
@@ -111,7 +163,7 @@ void geos_da_notepad(const char *opt_path) {
     geos_swap_t sw;
     char path[64];
     uint8_t page = 0;
-    uint16_t len = 0;
+    uint16_t len = 0, cur = 0, anchor = 0;
     uint8_t dirty_doc = 0;
     uint8_t redraw = 1;
     int16_t wx = 100, wy = 20, ww = 440, wh = 160;
@@ -130,16 +182,19 @@ void geos_da_notepad(const char *opt_path) {
         g_strcpy(s_np_buf, "Welcome to hobbyOS GEOS Note Pad!\n"
                            "Stored as a 127-record VLIR container.\n"
                            "Click the dog-eared corner to flip pages,\n"
-                           "or use Copy/Paste with TEXT.SCRAP.");
+                           "or use Ctrl+C / Ctrl+V with TEXT.SCR.");
         vlir_write_record(path, 0, (const void __far *)s_np_buf, g_strlen(s_np_buf));
     }
 
     geos_swap_save(&sw);
     np_load_page(path, page, &len);
+    cur = len;
+    anchor = len;
 
     while (1) {
         uint16_t key = 0;
         uint8_t click = 0, rclick = 0;
+        uint8_t shift;
 
         if (redraw) {
             char title[64], num[8];
@@ -150,9 +205,7 @@ void geos_da_notepad(const char *opt_path) {
             if (dirty_doc) g_strcat(title, " *");
 
             draw_da_window(wx, wy, ww, wh, title);
-            /* Ruled notepad lines */
-            np_render_text(wx + 10, wy + 20, ww - 20, wh - 48, s_np_buf);
-            /* Bottom toolbar + dog-eared page flip */
+            np_render_text(wx + 10, wy + 20, ww - 20, wh - 48, s_np_buf, len, cur, anchor);
             geos_hline(wx + 1, wy + wh - 22, ww - 2, 0);
             draw_dog_ear(wx + 2, wy + wh - dog_sz - 2, dog_sz);
             geos_draw_button(wx + 32,  wy + wh - 19, 76, 15, "Copy Scrap", 0);
@@ -166,37 +219,111 @@ void geos_da_notepad(const char *opt_path) {
         }
 
         geos_input_poll(&key, &click, &rclick);
+        shift = (os_keyb_state(0x2A) || os_keyb_state(0x36)) ? 1 : 0;
 
         if (key == KEY_ESC) {
             if (dirty_doc) np_save_page(path, page, len);
             break;
+        } else if (key == KEY_CTRL_A) {
+            anchor = 0; cur = len; redraw = 1;
+        } else if (key == KEY_CTRL_C || key == KEY_CTRL_X) {
+            uint16_t s0 = (cur < anchor) ? cur : anchor;
+            uint16_t s1 = (cur > anchor) ? cur : anchor;
+            if (s0 == s1) { s0 = 0; s1 = len; }
+            if (s1 > s0) {
+                geos_scrap_write_text(s_np_buf + s0, (uint16_t)(s1 - s0));
+                if (key == KEY_CTRL_X) {
+                    anchor = s0; cur = s1;
+                    np_delete_range(&len, &cur, &anchor);
+                    dirty_doc = 1;
+                    redraw = 1;
+                }
+            }
+        } else if (key == KEY_CTRL_V) {
+            char tmp[256];
+            int rd = geos_scrap_read_text(tmp, sizeof(tmp));
+            if (rd > 0) {
+                int j;
+                if (cur != anchor) np_delete_range(&len, &cur, &anchor);
+                for (j = 0; j < rd && len + 1 < NP_BUF_MAX; j++) {
+                    uint16_t k;
+                    for (k = len + 1; k > cur; k--) s_np_buf[k] = s_np_buf[k - 1];
+                    s_np_buf[cur++] = tmp[j];
+                    len++;
+                }
+                anchor = cur;
+                dirty_doc = 1;
+                redraw = 1;
+            }
+        } else if (key == KEY_LEFT) {
+            if (cur > 0) cur--;
+            if (!shift) anchor = cur;
+            redraw = 1;
+        } else if (key == KEY_RIGHT) {
+            if (cur < len) cur++;
+            if (!shift) anchor = cur;
+            redraw = 1;
+        } else if (key == KEY_HOME) {
+            cur = 0;
+            if (!shift) anchor = cur;
+            redraw = 1;
+        } else if (key == KEY_END) {
+            cur = len;
+            if (!shift) anchor = cur;
+            redraw = 1;
         } else if (key == KEY_PGDN) {
             if (dirty_doc) { np_save_page(path, page, len); dirty_doc = 0; }
             page = (uint8_t)((page + 1) % NP_MAX_PAGES);
             np_load_page(path, page, &len);
+            cur = len; anchor = len;
             redraw = 1;
         } else if (key == KEY_PGUP) {
             if (dirty_doc) { np_save_page(path, page, len); dirty_doc = 0; }
             page = (page > 0) ? (uint8_t)(page - 1) : (NP_MAX_PAGES - 1);
             np_load_page(path, page, &len);
+            cur = len; anchor = len;
             redraw = 1;
         } else if (key == KEY_BACKSPACE) {
-            if (len > 0) {
-                s_np_buf[--len] = '\0';
+            if (cur != anchor) {
+                np_delete_range(&len, &cur, &anchor);
+                dirty_doc = 1;
+                redraw = 1;
+            } else if (cur > 0) {
+                uint16_t i;
+                for (i = cur - 1; i < len; i++) s_np_buf[i] = s_np_buf[i + 1];
+                cur--; len--; anchor = cur;
+                dirty_doc = 1;
+                redraw = 1;
+            }
+        } else if (key == KEY_DEL) {
+            if (cur != anchor) {
+                np_delete_range(&len, &cur, &anchor);
+                dirty_doc = 1;
+                redraw = 1;
+            } else if (cur < len) {
+                uint16_t i;
+                for (i = cur; i < len; i++) s_np_buf[i] = s_np_buf[i + 1];
+                len--;
                 dirty_doc = 1;
                 redraw = 1;
             }
         } else if (key == KEY_ENTER) {
+            if (cur != anchor) np_delete_range(&len, &cur, &anchor);
             if (len + 1 < NP_BUF_MAX) {
-                s_np_buf[len++] = '\n';
-                s_np_buf[len] = '\0';
+                uint16_t i;
+                for (i = len + 1; i > cur; i--) s_np_buf[i] = s_np_buf[i - 1];
+                s_np_buf[cur++] = '\n';
+                len++; anchor = cur;
                 dirty_doc = 1;
                 redraw = 1;
             }
         } else if (key >= 32 && key <= 126) {
+            if (cur != anchor) np_delete_range(&len, &cur, &anchor);
             if (len + 1 < NP_BUF_MAX) {
-                s_np_buf[len++] = (char)key;
-                s_np_buf[len] = '\0';
+                uint16_t i;
+                for (i = len + 1; i > cur; i--) s_np_buf[i] = s_np_buf[i - 1];
+                s_np_buf[cur++] = (char)key;
+                len++; anchor = cur;
                 dirty_doc = 1;
                 redraw = 1;
             }
@@ -204,6 +331,24 @@ void geos_da_notepad(const char *opt_path) {
 
         if (click || rclick) {
             int16_t mx = g_input.x, my = g_input.y;
+            /* Click & drag inside text area to place caret / select text */
+            if (click && pt_in(mx, my, wx + 8, wy + 18, ww - 16, wh - 44)) {
+                cur = np_hit_char(wx + 10, wy + 20, ww - 20, wh - 48, s_np_buf, len, mx, my);
+                anchor = cur;
+                redraw = 1;
+                while (g_input.has_hw_mouse && (g_input.buttons & 1)) {
+                    uint16_t ncur;
+                    geos_input_poll(0, 0, 0);
+                    ncur = np_hit_char(wx + 10, wy + 20, ww - 20, wh - 48,
+                                       s_np_buf, len, g_input.x, g_input.y);
+                    if (ncur != cur) {
+                        cur = ncur;
+                        np_render_text(wx + 10, wy + 20, ww - 20, wh - 48, s_np_buf, len, cur, anchor);
+                        geos_flush();
+                    }
+                }
+                continue;
+            }
             /* Close box [X] or Close button */
             if (click && (pt_in(mx, my, wx + 2, wy + 1, 14, 13) ||
                           pt_in(mx, my, wx + 376, wy + wh - 19, 54, 15))) {
@@ -216,21 +361,27 @@ void geos_da_notepad(const char *opt_path) {
                 if (rclick) page = (page > 0) ? (uint8_t)(page - 1) : (NP_MAX_PAGES - 1);
                 else        page = (uint8_t)((page + 1) % NP_MAX_PAGES);
                 np_load_page(path, page, &len);
+                cur = len; anchor = len;
                 redraw = 1;
             } else if (click && pt_in(mx, my, wx + 32, wy + wh - 19, 76, 15)) {
-                /* Copy page to TEXT.SCR */
-                geos_scrap_write_text(s_np_buf, len);
-                geos_dlg_alert("Scrap", "Copied current page to TEXT.SCR", 0);
+                uint16_t s0 = (cur < anchor) ? cur : anchor;
+                uint16_t s1 = (cur > anchor) ? cur : anchor;
+                if (s0 == s1) { s0 = 0; s1 = len; }
+                geos_scrap_write_text(s_np_buf + s0, (uint16_t)(s1 - s0));
+                geos_dlg_alert("Scrap", "Copied text to TEXT.SCR", 0);
             } else if (click && pt_in(mx, my, wx + 114, wy + wh - 19, 80, 15)) {
-                /* Paste from TEXT.SCR */
                 char tmp[256];
                 int rd = geos_scrap_read_text(tmp, sizeof(tmp));
                 if (rd > 0) {
-                    int i;
-                    for (i = 0; i < rd && len + 1 < NP_BUF_MAX; i++) {
-                        s_np_buf[len++] = tmp[i];
+                    int j;
+                    if (cur != anchor) np_delete_range(&len, &cur, &anchor);
+                    for (j = 0; j < rd && len + 1 < NP_BUF_MAX; j++) {
+                        uint16_t k;
+                        for (k = len + 1; k > cur; k--) s_np_buf[k] = s_np_buf[k - 1];
+                        s_np_buf[cur++] = tmp[j];
+                        len++;
                     }
-                    s_np_buf[len] = '\0';
+                    anchor = cur;
                     dirty_doc = 1;
                     redraw = 1;
                 }
@@ -238,11 +389,13 @@ void geos_da_notepad(const char *opt_path) {
                 if (dirty_doc) { np_save_page(path, page, len); dirty_doc = 0; }
                 page = (page > 0) ? (uint8_t)(page - 1) : (NP_MAX_PAGES - 1);
                 np_load_page(path, page, &len);
+                cur = len; anchor = len;
                 redraw = 1;
             } else if (click && pt_in(mx, my, wx + 260, wy + wh - 19, 54, 15)) {
                 if (dirty_doc) { np_save_page(path, page, len); dirty_doc = 0; }
                 page = (uint8_t)((page + 1) % NP_MAX_PAGES);
                 np_load_page(path, page, &len);
+                cur = len; anchor = len;
                 redraw = 1;
             } else if (click && pt_in(mx, my, wx + 320, wy + wh - 19, 50, 15)) {
                 np_save_page(path, page, len);

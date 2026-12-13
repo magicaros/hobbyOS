@@ -117,7 +117,7 @@ int vlir_write_record(const char *path, uint8_t rec_idx, const void __far *data,
 void geos_scrap_get_dir(char *out_dir, uint16_t max_len) {
     os_ramdisk_status_t rstat;
     g_memset(&rstat, 0, sizeof(rstat));
-    if (os_ramdisk_status((os_ramdisk_status_t __far *)&rstat) == 0 && rstat.active) {
+    if (os_ramdisk_status((os_ramdisk_status_t __far *)&rstat) > 0 && rstat.active) {
         os_mkdir("RAM:/SCRAP");
         g_strncpy(out_dir, "RAM:/SCRAP", max_len);
     } else {

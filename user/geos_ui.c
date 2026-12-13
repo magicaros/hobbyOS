@@ -512,6 +512,32 @@ int geos_dlg_confirm(const char *title, const char *line1, const char *line2) {
     return choice;
 }
 
+static uint16_t input_hit_char(const char *buf, uint16_t len, int16_t rel_x) {
+    int16_t acc = 0;
+    uint16_t i;
+    if (rel_x <= 0) return 0;
+    for (i = 0; i < len; i++) {
+        int16_t cw = geos_char_width(buf[i]);
+        if (rel_x < acc + (cw >> 1)) return i;
+        acc += cw;
+    }
+    return len;
+}
+
+static void input_delete_range(char *buf, uint16_t *len, uint16_t *cur, uint16_t *anchor) {
+    uint16_t s0 = (*cur < *anchor) ? *cur : *anchor;
+    uint16_t s1 = (*cur > *anchor) ? *cur : *anchor;
+    uint16_t diff = s1 - s0;
+    uint16_t i;
+    if (diff == 0) return;
+    for (i = s0; i + diff <= *len; i++) {
+        buf[i] = buf[i + diff];
+    }
+    *len -= diff;
+    *cur = s0;
+    *anchor = s0;
+}
+
 int geos_dlg_input(const char *title, const char *prompt, char *buf, uint16_t max_len) {
     int16_t w = 340, h = 84;
     int16_t x = (GEOS_W - w) / 2;
@@ -519,6 +545,8 @@ int geos_dlg_input(const char *title, const char *prompt, char *buf, uint16_t ma
     int16_t ix = x + 12, iy = y + 36, iw = w - 24, ih = 15;
     int16_t ok_x = x + 76, ca_x = x + w - 140, by = y + h - 22;
     uint16_t len = g_strlen(buf);
+    uint16_t cur = len;
+    uint16_t anchor = len;
     int result = 0;
     uint8_t redraw = 1;
 
@@ -531,32 +559,125 @@ int geos_dlg_input(const char *title, const char *prompt, char *buf, uint16_t ma
     while (1) {
         uint16_t key = 0;
         uint8_t click = 0;
+        uint8_t shift;
 
         if (redraw) {
-            int16_t tw;
+            int16_t px = ix + 4;
+            int16_t cx_px = 0;
+            uint16_t s0 = (cur < anchor) ? cur : anchor;
+            uint16_t s1 = (cur > anchor) ? cur : anchor;
+            uint16_t i;
+
             geos_rect_fill(ix, iy, iw, ih, PAT_WHITE);
             geos_rect_frame(ix, iy, iw, ih, 0);
-            geos_draw_text_clip(ix + 4, iy + 4, iw - 10, buf, 0);
-            tw = geos_text_width(buf);
-            if (tw + 6 < iw) {
-                geos_vline(ix + 4 + tw, iy + 3, 9, 0);
+
+            for (i = 0; i < len; i++) {
+                char ch_str[2];
+                int16_t cw = geos_char_width(buf[i]);
+                if (i == cur) cx_px = px - (ix + 4);
+                if (px + cw > ix + iw - 4) break;
+                ch_str[0] = buf[i];
+                ch_str[1] = '\0';
+                if (i >= s0 && i < s1) {
+                    geos_rect_fill(px, iy + 2, cw, ih - 4, PAT_BLACK);
+                    geos_draw_text(px, iy + 4, ch_str, 1);
+                } else {
+                    geos_draw_text(px, iy + 4, ch_str, 0);
+                }
+                px += cw;
+            }
+            if (cur == len) cx_px = px - (ix + 4);
+            if (s0 == s1 && cx_px + 6 < iw) {
+                geos_vline(ix + 4 + cx_px, iy + 3, 9, 0);
             }
             geos_flush();
             redraw = 0;
         }
 
         geos_input_poll(&key, &click, 0);
+        shift = (os_keyb_state(0x2A) || os_keyb_state(0x36)) ? 1 : 0;
+
         if (key == KEY_ESC) { result = 0; break; }
         if (key == KEY_ENTER) { result = 1; break; }
-        if (key == KEY_BACKSPACE) {
-            if (len > 0) {
-                buf[--len] = '\0';
+        if (key == KEY_CTRL_A) {
+            anchor = 0; cur = len; redraw = 1;
+        } else if (key == KEY_CTRL_C || key == KEY_CTRL_X) {
+            uint16_t s0 = (cur < anchor) ? cur : anchor;
+            uint16_t s1 = (cur > anchor) ? cur : anchor;
+            if (s0 == s1) { s0 = 0; s1 = len; }
+            if (s1 > s0) {
+                geos_scrap_write_text(buf + s0, (uint16_t)(s1 - s0));
+                if (key == KEY_CTRL_X) {
+                    anchor = s0; cur = s1;
+                    input_delete_range(buf, &len, &cur, &anchor);
+                    redraw = 1;
+                }
+            }
+        } else if (key == KEY_CTRL_V) {
+            char tmp[128];
+            int rd = geos_scrap_read_text(tmp, sizeof(tmp));
+            if (rd > 0) {
+                int j;
+                if (cur != anchor) input_delete_range(buf, &len, &cur, &anchor);
+                for (j = 0; j < rd && len + 1 < max_len; j++) {
+                    char ch = tmp[j];
+                    if (ch == '\r' || ch == '\n') break;
+                    if (ch >= 32 && ch <= 126) {
+                        uint16_t k;
+                        for (k = len + 1; k > cur; k--) buf[k] = buf[k - 1];
+                        buf[cur++] = ch;
+                        len++;
+                    }
+                }
+                anchor = cur;
+                redraw = 1;
+            }
+        } else if (key == KEY_LEFT) {
+            if (cur > 0) cur--;
+            if (!shift) anchor = cur;
+            redraw = 1;
+        } else if (key == KEY_RIGHT) {
+            if (cur < len) cur++;
+            if (!shift) anchor = cur;
+            redraw = 1;
+        } else if (key == KEY_HOME) {
+            cur = 0;
+            if (!shift) anchor = cur;
+            redraw = 1;
+        } else if (key == KEY_END) {
+            cur = len;
+            if (!shift) anchor = cur;
+            redraw = 1;
+        } else if (key == KEY_BACKSPACE) {
+            if (cur != anchor) {
+                input_delete_range(buf, &len, &cur, &anchor);
+                redraw = 1;
+            } else if (cur > 0) {
+                uint16_t i;
+                for (i = cur - 1; i < len; i++) buf[i] = buf[i + 1];
+                cur--;
+                len--;
+                anchor = cur;
+                redraw = 1;
+            }
+        } else if (key == KEY_DEL) {
+            if (cur != anchor) {
+                input_delete_range(buf, &len, &cur, &anchor);
+                redraw = 1;
+            } else if (cur < len) {
+                uint16_t i;
+                for (i = cur; i < len; i++) buf[i] = buf[i + 1];
+                len--;
                 redraw = 1;
             }
         } else if (key >= 32 && key <= 126) {
+            if (cur != anchor) input_delete_range(buf, &len, &cur, &anchor);
             if (len + 1 < max_len) {
-                buf[len++] = (char)key;
-                buf[len] = '\0';
+                uint16_t i;
+                for (i = len + 1; i > cur; i--) buf[i] = buf[i - 1];
+                buf[cur++] = (char)key;
+                len++;
+                anchor = cur;
                 redraw = 1;
             }
         }
@@ -564,6 +685,39 @@ int geos_dlg_input(const char *title, const char *prompt, char *buf, uint16_t ma
         if (click) {
             if (pt_in_rect(g_input.x, g_input.y, ok_x, by, 60, 15)) { result = 1; break; }
             if (pt_in_rect(g_input.x, g_input.y, ca_x, by, 64, 15)) { result = 0; break; }
+            if (pt_in_rect(g_input.x, g_input.y, ix, iy, iw, ih)) {
+                cur = input_hit_char(buf, len, g_input.x - (ix + 4));
+                anchor = cur;
+                redraw = 1;
+                /* Support click-and-drag text selection */
+                while (g_input.has_hw_mouse && (g_input.buttons & 1)) {
+                    uint16_t ncur;
+                    geos_input_poll(0, 0, 0);
+                    ncur = input_hit_char(buf, len, g_input.x - (ix + 4));
+                    if (ncur != cur) {
+                        uint16_t s0, s1, i;
+                        int16_t px = ix + 4;
+                        cur = ncur;
+                        s0 = (cur < anchor) ? cur : anchor;
+                        s1 = (cur > anchor) ? cur : anchor;
+                        geos_rect_fill(ix + 1, iy + 1, iw - 2, ih - 2, PAT_WHITE);
+                        for (i = 0; i < len; i++) {
+                            char ch_str[2];
+                            int16_t cw = geos_char_width(buf[i]);
+                            if (px + cw > ix + iw - 4) break;
+                            ch_str[0] = buf[i]; ch_str[1] = '\0';
+                            if (i >= s0 && i < s1) {
+                                geos_rect_fill(px, iy + 2, cw, ih - 4, PAT_BLACK);
+                                geos_draw_text(px, iy + 4, ch_str, 1);
+                            } else {
+                                geos_draw_text(px, iy + 4, ch_str, 0);
+                            }
+                            px += cw;
+                        }
+                        geos_flush();
+                    }
+                }
+            }
         }
     }
 

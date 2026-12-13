@@ -109,7 +109,8 @@ static geos_menu_t s_menus[5] = {
 
 /* Directory listing state */
 #define MAX_FILES   96
-#define MAX_DRIVES  6
+#define MAX_DRIVES  12
+#define DRIVES_PER_PAGE 3
 #define ICONS_PER_PAGE 8
 #define NAMES_PER_PAGE 10
 
@@ -124,6 +125,7 @@ static char           s_status[80];
 /* Mounted drives */
 static os_vol_info_t  s_drives[MAX_DRIVES];
 static uint8_t        s_drive_count = 0;
+static uint8_t        s_drive_page = 0;
 
 /* Double-click tracking */
 static int16_t        s_last_click_idx = -1;
@@ -154,19 +156,42 @@ static void build_full_path(const char *name, char *out, uint16_t max_len) {
  * ========================================================================= */
 static void load_drives(void) {
     uint8_t idx = 0;
+    os_vol_info_t all[16];
+    uint8_t total = 0;
+    uint8_t i;
+
     s_drive_count = 0;
-    while (s_drive_count < MAX_DRIVES && idx < 16) {
-        os_vol_info_t vi;
-        g_memset(&vi, 0, sizeof(vi));
-        if (os_vol_info(idx, (os_vol_info_t __far *)&vi) != 0) break;
-        /* Show SYS:, RAM:, FD0:, and non-alias physical partitions */
-        if (g_stricmp(vi.name, "SYS") == 0 ||
-            g_stricmp(vi.name, "RAM") == 0 ||
-            g_stricmp(vi.name, "FD0") == 0 ||
-            (!vi.is_alias && vi.is_mounted)) {
-            s_drives[s_drive_count++] = vi;
-        }
+    while (total < 16 && idx < 16) {
+        g_memset(&all[total], 0, sizeof(all[total]));
+        if (os_vol_info(idx, (os_vol_info_t __far *)&all[total]) != 0) break;
+        total++;
         idx++;
+    }
+
+    /* Pass 1: Put SYS: and RAM: first if present */
+    for (i = 0; i < total && s_drive_count < MAX_DRIVES; i++) {
+        if (g_stricmp(all[i].name, "SYS") == 0) {
+            s_drives[s_drive_count++] = all[i];
+        }
+    }
+    for (i = 0; i < total && s_drive_count < MAX_DRIVES; i++) {
+        if (g_stricmp(all[i].name, "RAM") == 0) {
+            s_drives[s_drive_count++] = all[i];
+        }
+    }
+    /* Pass 2: All non-alias physical volumes (FD0, FD1, HD0A, HD1A, etc.) */
+    for (i = 0; i < total && s_drive_count < MAX_DRIVES; i++) {
+        if (g_stricmp(all[i].name, "SYS") == 0 || g_stricmp(all[i].name, "RAM") == 0) continue;
+        if (!all[i].is_alias) {
+            s_drives[s_drive_count++] = all[i];
+        }
+    }
+
+    if (s_drive_count == 0) {
+        s_drive_page = 0;
+    } else {
+        uint8_t dpages = (uint8_t)((s_drive_count + DRIVES_PER_PAGE - 1) / DRIVES_PER_PAGE);
+        if (s_drive_page >= dpages) s_drive_page = 0;
     }
 }
 
@@ -238,6 +263,46 @@ static void draw_dog_ear_main(int16_t x, int16_t y, int16_t sz) {
     /* Tiny page-flip arrow */
     geos_hline(x + sz - 8, y + 4, 5, 0);
     geos_vline(x + sz - 6, y + 2, 5, 0);
+}
+
+static int16_t hit_notepad_item(int16_t mx, int16_t my) {
+    uint16_t ipp = items_per_page();
+    uint16_t start = s_page * ipp;
+    uint16_t i;
+
+    if (!pt_in(mx, my, NP_X + 2, NP_Y + 15, NP_W - 4, NP_H - 16)) return -1;
+    if (s_view_mode == 0) {
+        for (i = 0; i < ICONS_PER_PAGE && (start + i) < s_file_count; i++) {
+            uint16_t row = i >> 2;
+            uint16_t col = i & 3;
+            int16_t ix = NP_X + 48 + (int16_t)col * 116;
+            int16_t iy = NP_Y + 26 + (int16_t)row * 52;
+            if (pt_in(mx, my, ix - 22, iy - 2, 70, 38)) {
+                return (int16_t)(start + i);
+            }
+        }
+    } else {
+        for (i = 0; i < NAMES_PER_PAGE && (start + i) < s_file_count; i++) {
+            int16_t ry = NP_Y + 18 + (int16_t)i * 11;
+            if (pt_in(mx, my, NP_X + 24, ry, NP_W - 32, 11)) {
+                return (int16_t)(start + i);
+            }
+        }
+    }
+    return -1;
+}
+
+static int8_t hit_drive_item(int16_t mx, int16_t my) {
+    uint8_t dstart = (uint8_t)(s_drive_page * DRIVES_PER_PAGE);
+    uint8_t i;
+    if (!pt_in(mx, my, DRV_X, DRV_Y + 14, DRV_W, DRV_H - 14)) return -1;
+    for (i = 0; i < DRIVES_PER_PAGE && (dstart + i) < s_drive_count; i++) {
+        int16_t dy = DRV_Y + 18 + (int16_t)i * 26;
+        if (pt_in(mx, my, DRV_X + 4, dy, DRV_W - 8, 24)) {
+            return (int8_t)(dstart + i);
+        }
+    }
+    return -1;
 }
 
 static void draw_single_item(int16_t fi, uint8_t sel) {
@@ -361,18 +426,33 @@ static void draw_desktop_all(void) {
     /* Dog-eared curled page corner in bottom-left */
     draw_dog_ear_main(NP_X + 1, NP_Y + NP_H - NP_DOG_SZ - 1, NP_DOG_SZ);
 
-    /* 4. Right-Side Drive Pad */
+    /* 4. Right-Side Drive Pad (with pager when > 3 drives) */
     geos_rect_shadow(DRV_X, DRV_Y, DRV_W, DRV_H, PAT_WHITE);
     geos_rect_fill(DRV_X + 1, DRV_Y + 1, DRV_W - 2, 12, PAT_BLACK);
-    geos_draw_text(DRV_X + 28, DRV_Y + 3, "Drives", 1);
-    for (i = 0; i < s_drive_count && i < 3; i++) {
-        int16_t dx = DRV_X + 10;
-        int16_t dy = DRV_Y + 18 + (int16_t)i * 26;
-        char dlabel[12];
-        g_strcpy(dlabel, s_drives[i].name);
-        g_strcat(dlabel, ":");
-        geos_blit_bitmap(dx, dy, GEOS_ICON_W, GEOS_ICON_H, geos_get_icon(ICON_DRIVE), BLIT_COPY);
-        geos_draw_text(dx + 30, dy + 7, dlabel, 0);
+    {
+        uint8_t dpages = (s_drive_count > 0) ?
+            (uint8_t)((s_drive_count + DRIVES_PER_PAGE - 1) / DRIVES_PER_PAGE) : 1;
+        uint8_t dstart = (uint8_t)(s_drive_page * DRIVES_PER_PAGE);
+        if (dpages > 1) {
+            /* [<] Drives [>] pager buttons in title bar */
+            geos_rect_fill(DRV_X + 3, DRV_Y + 2, 11, 10, PAT_WHITE);
+            geos_draw_text(DRV_X + 6, DRV_Y + 3, "<", 0);
+            geos_draw_text(DRV_X + 26, DRV_Y + 3, "Drives", 1);
+            geos_rect_fill(DRV_X + DRV_W - 14, DRV_Y + 2, 11, 10, PAT_WHITE);
+            geos_draw_text(DRV_X + DRV_W - 11, DRV_Y + 3, ">", 0);
+        } else {
+            geos_draw_text(DRV_X + 28, DRV_Y + 3, "Drives", 1);
+        }
+        for (i = 0; i < DRIVES_PER_PAGE && (dstart + i) < s_drive_count; i++) {
+            uint8_t di = (uint8_t)(dstart + i);
+            int16_t dx = DRV_X + 10;
+            int16_t dy = DRV_Y + 18 + (int16_t)i * 26;
+            char dlabel[12];
+            g_strcpy(dlabel, s_drives[di].name);
+            g_strcat(dlabel, ":");
+            geos_blit_bitmap(dx, dy, GEOS_ICON_W, GEOS_ICON_H, geos_get_icon(ICON_DRIVE), BLIT_COPY);
+            geos_draw_text(dx + 30, dy + 7, dlabel, 0);
+        }
     }
 
     /* 5. Trash Can Icon */
@@ -413,6 +493,7 @@ static void exec_external_app(const char *prog, const char *args) {
     os_getc();
 
     geos_gfx_reenter();
+    load_drives();
     load_directory();
     draw_desktop_all();
     geos_cursor_show();
@@ -452,7 +533,19 @@ static void open_selected(void) {
                ends_with_ci(e->name, ".SCR")) {
         geos_da_view_text(full);
     } else if (ends_with_ci(e->name, ".COM")) {
-        exec_external_app("/BIN/CPM.BIN", full);
+        char extra[80], cpm_args[160], prompt[48];
+        extra[0] = '\0';
+        g_strcpy(prompt, "Args for ");
+        g_strcat(prompt, e->name);
+        g_strcat(prompt, " (Enter = none):");
+        if (geos_dlg_input("Run CP/M Program", prompt, extra, sizeof(extra))) {
+            g_strncpy(cpm_args, full, sizeof(cpm_args));
+            if (extra[0]) {
+                g_strcat(cpm_args, " ");
+                g_strcat(cpm_args, extra);
+            }
+            exec_external_app("/BIN/CPM.BIN", cpm_args);
+        }
     } else if (ends_with_ci(e->name, ".BAS")) {
         exec_external_app("/BIN/BASIC.EXE", full);
     } else if (ends_with_ci(e->name, ".IMF") || ends_with_ci(e->name, ".WAV")) {
@@ -461,7 +554,14 @@ static void open_selected(void) {
                ends_with_ci(e->name, ".PCX")) {
         exec_external_app("/BIN/VIEW.BIN", full);
     } else if (ends_with_ci(e->name, ".BIN") || ends_with_ci(e->name, ".EXE")) {
-        exec_external_app(full, "");
+        char extra[80], prompt[48];
+        extra[0] = '\0';
+        g_strcpy(prompt, "Args for ");
+        g_strcat(prompt, e->name);
+        g_strcat(prompt, " (Enter = none):");
+        if (geos_dlg_input("Run Program", prompt, extra, sizeof(extra))) {
+            exec_external_app(full, extra);
+        }
     } else {
         geos_da_view_text(full);
     }
@@ -821,8 +921,8 @@ void app_main(void) {
                 continue;
             }
 
-            /* Parent [..] button */
-            if (click && pt_in(mx, my, NP_X + 4, NP_Y + 2, 20, 11)) {
+            /* Parent [..] button (left or right click) */
+            if (pt_in(mx, my, NP_X + 4, NP_Y + 2, 20, 11)) {
                 if (os_chdir("..") == 0) {
                     load_directory();
                     draw_desktop_all();
@@ -839,24 +939,35 @@ void app_main(void) {
                 continue;
             }
 
-            /* Drive icons */
-            if (click && pt_in(mx, my, DRV_X, DRV_Y + 14, DRV_W, DRV_H - 14)) {
-                uint8_t i;
-                for (i = 0; i < s_drive_count && i < 3; i++) {
-                    int16_t dy = DRV_Y + 18 + (int16_t)i * 26;
-                    if (pt_in(mx, my, DRV_X + 4, dy, DRV_W - 8, 24)) {
-                        char target[16];
-                        g_strcpy(target, s_drives[i].name);
-                        g_strcat(target, ":/");
-                        if (os_chdir(target) == 0) {
-                            load_directory();
-                            g_strcpy(s_status, "Switched to ");
-                            g_strcat(s_status, target);
-                            draw_desktop_all();
-                        } else {
-                            geos_dlg_alert("Drive Error", "Cannot access volume:", target);
-                        }
-                        break;
+            /* Drive Pad header pager [<] [>] */
+            if (pt_in(mx, my, DRV_X, DRV_Y, DRV_W, 14)) {
+                uint8_t dpages = (s_drive_count > 0) ?
+                    (uint8_t)((s_drive_count + DRIVES_PER_PAGE - 1) / DRIVES_PER_PAGE) : 1;
+                if (dpages > 1) {
+                    if (mx < DRV_X + (DRV_W / 2)) {
+                        s_drive_page = (s_drive_page > 0) ? (uint8_t)(s_drive_page - 1) : (uint8_t)(dpages - 1);
+                    } else {
+                        s_drive_page = (uint8_t)((s_drive_page + 1) % dpages);
+                    }
+                    draw_desktop_all();
+                }
+                continue;
+            }
+
+            /* Drive icons (left-click OR right-click switches drive) */
+            if (pt_in(mx, my, DRV_X, DRV_Y + 14, DRV_W, DRV_H - 14)) {
+                int8_t dhit = hit_drive_item(mx, my);
+                if (dhit >= 0) {
+                    char target[16];
+                    g_strcpy(target, s_drives[dhit].name);
+                    g_strcat(target, ":/");
+                    if (os_chdir(target) == 0) {
+                        load_directory();
+                        g_strcpy(s_status, "Switched to ");
+                        g_strcat(s_status, target);
+                        draw_desktop_all();
+                    } else {
+                        geos_dlg_alert("Drive Error", "Cannot access volume:", target);
                     }
                 }
                 continue;
@@ -868,33 +979,23 @@ void app_main(void) {
                 continue;
             }
 
-            /* File icons / name rows inside Notepad window */
-            if (click && pt_in(mx, my, NP_X + 2, NP_Y + 15, NP_W - 4, NP_H - 16)) {
-                uint16_t ipp = items_per_page();
-                uint16_t start = s_page * ipp;
-                uint16_t i;
-                int16_t hit = -1;
-
-                if (s_view_mode == 0) {
-                    for (i = 0; i < ICONS_PER_PAGE && (start + i) < s_file_count; i++) {
-                        uint16_t row = i >> 2;
-                        uint16_t col = i & 3;
-                        int16_t ix = NP_X + 48 + (int16_t)col * 116;
-                        int16_t iy = NP_Y + 26 + (int16_t)row * 52;
-                        if (pt_in(mx, my, ix - 22, iy - 2, 70, 38)) {
-                            hit = (int16_t)(start + i);
-                            break;
-                        }
-                    }
-                } else {
-                    for (i = 0; i < NAMES_PER_PAGE && (start + i) < s_file_count; i++) {
-                        int16_t ry = NP_Y + 18 + (int16_t)i * 11;
-                        if (pt_in(mx, my, NP_X + 24, ry, NP_W - 32, 11)) {
-                            hit = (int16_t)(start + i);
-                            break;
-                        }
+            /* Right-click on a Folder inside Notepad enters it directly */
+            if (rclick && pt_in(mx, my, NP_X + 2, NP_Y + 15, NP_W - 4, NP_H - 16)) {
+                int16_t rhit = hit_notepad_item(mx, my);
+                if (rhit >= 0 && (s_files[rhit].attr & OS_ATTR_DIRECTORY)) {
+                    if (os_chdir(s_files[rhit].name) == 0) {
+                        load_directory();
+                        g_strcpy(s_status, "Opened folder ");
+                        g_strcat(s_status, s_cwd);
+                        draw_desktop_all();
                     }
                 }
+                continue;
+            }
+
+            /* Left-click / Double-click / Drag-and-Drop inside Notepad window */
+            if (click && pt_in(mx, my, NP_X + 2, NP_Y + 15, NP_W - 4, NP_H - 16)) {
+                int16_t hit = hit_notepad_item(mx, my);
 
                 if (hit >= 0) {
                     uint32_t now = geos_get_ticks();
@@ -903,9 +1004,200 @@ void app_main(void) {
                         s_last_click_idx = -1;
                         open_selected();
                     } else {
+                        int16_t press_x = mx, press_y = my;
+                        uint8_t dragging = 0;
+                        char drag_src_path[96];
+                        char drag_src_cwd[80];
+                        char drag_name[16];
+                        uint8_t drag_is_dir = (s_files[hit].attr & OS_ATTR_DIRECTORY) ? 1 : 0;
+
+                        build_full_path(s_files[hit].name, drag_src_path, sizeof(drag_src_path));
+                        g_strncpy(drag_src_cwd, s_cwd, sizeof(drag_src_cwd));
+                        g_strncpy(drag_name, s_files[hit].name, sizeof(drag_name));
+
                         update_selection_fast(hit);
                         s_last_click_idx = hit;
                         s_last_click_tick = geos_get_ticks();
+
+                        /* Classic GEOS Drag-and-Drop with live Right-Click navigation! */
+                        while (g_input.has_hw_mouse && (g_input.buttons & 1)) {
+                            uint8_t drag_rc = 0;
+                            int16_t dx, dy;
+                            geos_input_poll(0, 0, &drag_rc);
+                            dx = g_input.x - press_x; if (dx < 0) dx = -dx;
+                            dy = g_input.y - press_y; if (dy < 0) dy = -dy;
+                            if (!dragging && (dx > 6 || dy > 6) &&
+                                g_strcmp(drag_name, "..") != 0) {
+                                uint8_t iid = geos_icon_for_file(drag_name, s_files[hit].attr);
+                                dragging = 1;
+                                s_last_click_idx = -1;
+                                geos_cursor_set_icon(geos_get_icon(iid));
+                                g_strcpy(s_status, "Drag ");
+                                g_strcat(s_status, drag_name);
+                                g_strcat(s_status, " (R-Click: open drive/folder)");
+                                geos_rect_fill(TRAY_X + 6, TRAY_Y + 4, TRAY_W - 110, 10, PAT_WHITE);
+                                geos_draw_text_clip(TRAY_X + 8, TRAY_Y + 5, TRAY_W - 110, s_status, 0);
+                                geos_flush();
+                            }
+
+                            /* Right-click while dragging navigates drives/folders/pages! */
+                            if (dragging && drag_rc) {
+                                int16_t rx = g_input.x, ry = g_input.y;
+                                uint8_t navigated = 0;
+
+                                /* Drive Pad pager */
+                                if (pt_in(rx, ry, DRV_X, DRV_Y, DRV_W, 14)) {
+                                    uint8_t dpages = (s_drive_count > 0) ?
+                                        (uint8_t)((s_drive_count + DRIVES_PER_PAGE - 1) / DRIVES_PER_PAGE) : 1;
+                                    if (dpages > 1) {
+                                        if (rx < DRV_X + (DRV_W / 2))
+                                            s_drive_page = (s_drive_page > 0) ? (uint8_t)(s_drive_page - 1) : (uint8_t)(dpages - 1);
+                                        else
+                                            s_drive_page = (uint8_t)((s_drive_page + 1) % dpages);
+                                        navigated = 1;
+                                    }
+                                }
+                                /* Drive icon -> switch drive while holding dragged file */
+                                else if (pt_in(rx, ry, DRV_X, DRV_Y + 14, DRV_W, DRV_H - 14)) {
+                                    int8_t dhit = hit_drive_item(rx, ry);
+                                    if (dhit >= 0) {
+                                        char target[16];
+                                        g_strcpy(target, s_drives[dhit].name);
+                                        g_strcat(target, ":/");
+                                        if (os_chdir(target) == 0) {
+                                            load_directory();
+                                            navigated = 1;
+                                        }
+                                    }
+                                }
+                                /* Parent [..] button */
+                                else if (pt_in(rx, ry, NP_X + 4, NP_Y + 2, 20, 11)) {
+                                    if (os_chdir("..") == 0) {
+                                        load_directory();
+                                        navigated = 1;
+                                    }
+                                }
+                                /* Dog-eared page corner */
+                                else if (pt_in(rx, ry, NP_X + 1, NP_Y + NP_H - NP_DOG_SZ - 1, NP_DOG_SZ, NP_DOG_SZ)) {
+                                    uint16_t tp = total_pages();
+                                    s_page = (uint16_t)((s_page + 1) % tp);
+                                    navigated = 1;
+                                }
+                                /* Folder icon inside Notepad -> enter subfolder */
+                                else if (pt_in(rx, ry, NP_X + 2, NP_Y + 15, NP_W - 4, NP_H - 16)) {
+                                    int16_t fhit = hit_notepad_item(rx, ry);
+                                    if (fhit >= 0 && (s_files[fhit].attr & OS_ATTR_DIRECTORY)) {
+                                        if (os_chdir(s_files[fhit].name) == 0) {
+                                            load_directory();
+                                            navigated = 1;
+                                        }
+                                    }
+                                }
+
+                                if (navigated) {
+                                    g_strcpy(s_status, "Drag ");
+                                    g_strcat(s_status, drag_name);
+                                    g_strcat(s_status, " -> ");
+                                    g_strcat(s_status, s_cwd);
+                                    geos_cursor_hide();
+                                    draw_desktop_all();
+                                    geos_cursor_show();
+                                }
+                            }
+                        }
+
+                        if (dragging) {
+                            int16_t drop_x = g_input.x, drop_y = g_input.y;
+                            uint8_t handled = 0;
+                            geos_cursor_set_icon(0);
+
+                            /* 1. Dropped on Trash Can -> confirm & delete source */
+                            if (pt_in(drop_x, drop_y, TRASH_X - 10, TRASH_Y - 2, 46, 36)) {
+                                handled = 1;
+                                if (geos_dlg_confirm("Delete", "Move to Trash & delete permanently?", drag_src_path)) {
+                                    int drc = drag_is_dir ? os_rmdir(drag_src_path) : os_file_delete(drag_src_path);
+                                    if (drc == 0) {
+                                        g_strcpy(s_status, "Deleted ");
+                                        g_strcat(s_status, drag_name);
+                                        load_directory();
+                                        draw_desktop_all();
+                                    } else {
+                                        geos_dlg_alert("Delete Failed", "Could not delete item:", drag_src_path);
+                                    }
+                                }
+                            }
+                            /* 2. Dropped on a Drive in Drive Pad -> copy to <DRV>:/<NAME> */
+                            else if (pt_in(drop_x, drop_y, DRV_X, DRV_Y + 14, DRV_W, DRV_H - 14)) {
+                                int8_t dhit = hit_drive_item(drop_x, drop_y);
+                                if (dhit >= 0) {
+                                    handled = 1;
+                                    if (drag_is_dir) {
+                                        geos_dlg_alert("Drag Copy", "Cannot copy a folder directly.", 0);
+                                    } else {
+                                        char dst[96];
+                                        g_strcpy(dst, s_drives[dhit].name);
+                                        g_strcat(dst, ":/");
+                                        g_strcat(dst, drag_name);
+                                        if (os_file_copy(drag_src_path, (const char __far *)dst, 0) == 0) {
+                                            g_strcpy(s_status, "Copied to ");
+                                            g_strcat(s_status, dst);
+                                            load_directory();
+                                            draw_desktop_all();
+                                        } else {
+                                            geos_dlg_alert("Copy Failed", "Could not copy file to:", dst);
+                                        }
+                                    }
+                                }
+                            }
+                            /* 3. Dropped inside Notepad -> Folder icon OR current navigated dir */
+                            else if (pt_in(drop_x, drop_y, NP_X + 2, NP_Y + 15, NP_W - 4, NP_H - 16)) {
+                                int16_t thit = hit_notepad_item(drop_x, drop_y);
+                                if (thit >= 0 && (s_files[thit].attr & OS_ATTR_DIRECTORY) &&
+                                    g_strcmp(s_files[thit].name, "..") != 0) {
+                                    handled = 1;
+                                    if (drag_is_dir) {
+                                        geos_dlg_alert("Drag Copy", "Cannot copy a folder directly.", 0);
+                                    } else {
+                                        char dst[96];
+                                        build_full_path(s_files[thit].name, dst, sizeof(dst));
+                                        g_strcat(dst, "/");
+                                        g_strcat(dst, drag_name);
+                                        if (os_file_copy(drag_src_path, (const char __far *)dst, 0) == 0) {
+                                            g_strcpy(s_status, "Copied into ");
+                                            g_strcat(s_status, dst);
+                                            load_directory();
+                                            draw_desktop_all();
+                                        } else {
+                                            geos_dlg_alert("Copy Failed", "Could not copy file to:", dst);
+                                        }
+                                    }
+                                } else if (g_stricmp(s_cwd, drag_src_cwd) != 0) {
+                                    /* Dropped directly into a different navigated directory! */
+                                    handled = 1;
+                                    if (drag_is_dir) {
+                                        geos_dlg_alert("Drag Copy", "Cannot copy a folder directly.", 0);
+                                    } else {
+                                        char dst[96];
+                                        build_full_path(drag_name, dst, sizeof(dst));
+                                        if (os_file_copy(drag_src_path, (const char __far *)dst, 0) == 0) {
+                                            g_strcpy(s_status, "Copied to ");
+                                            g_strcat(s_status, dst);
+                                            load_directory();
+                                            draw_desktop_all();
+                                        } else {
+                                            geos_dlg_alert("Copy Failed", "Could not copy file to:", dst);
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (!handled) {
+                                g_strcpy(s_status, "Ready.");
+                                geos_rect_fill(TRAY_X + 6, TRAY_Y + 4, TRAY_W - 110, 10, PAT_WHITE);
+                                geos_draw_text_clip(TRAY_X + 8, TRAY_Y + 5, TRAY_W - 110, s_status, 0);
+                                geos_flush();
+                            }
+                        }
                     }
                 } else {
                     s_last_click_idx = -1;

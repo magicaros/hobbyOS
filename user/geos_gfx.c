@@ -24,6 +24,7 @@ uint8_t      g_video_mode = GEOS_VID_NONE;
 static uint16_t s_fb_seg = 0;
 static uint16_t s_bg_seg = 0;
 static uint8_t  s_force_cga = 0;
+static const uint8_t *s_drag_icon = 0;
 
 /* Dirty rectangle bounding box */
 static uint8_t s_dirty_valid = 0;
@@ -418,7 +419,7 @@ static void blit_rect_to_vram(uint16_t bx0, uint16_t bx1, uint16_t y0, uint16_t 
     }
 }
 
-/* Composite cursor directly onto VRAM over fb bytes (never mutates fb) */
+/* Composite cursor (12x12 arrow or 24x21 dragged icon) directly onto VRAM */
 static void cursor_stamp_vram(int16_t cx, int16_t cy) {
     const uint8_t __far *fb = (const uint8_t __far *)MK_FP(s_fb_seg, 0);
     uint8_t __far *vram_cga = (uint8_t __far *)MK_FP(0xB800, 0);
@@ -427,6 +428,72 @@ static void cursor_stamp_vram(int16_t cx, int16_t cy) {
 
     if (g_video_mode == GEOS_VID_VGA) {
         vga_setup_mono_write();
+    }
+
+    if (s_drag_icon) {
+        for (row = 0; row < GEOS_ICON_H; row++) {
+            int16_t py = cy + (int16_t)row;
+            uint16_t bx, src_off;
+            uint8_t bit_off, lm, rm;
+            uint8_t p0, p1, p2;
+            uint8_t d0, d1, d2, d3;
+            const uint8_t *ir;
+
+            if (py < 0 || py >= GEOS_H) continue;
+            if (cx < 0 || cx >= GEOS_W) continue;
+
+            bx = (uint16_t)(cx >> 3);
+            bit_off = (uint8_t)(cx & 7);
+            src_off = (uint16_t)(((uint16_t)py << 6) + ((uint16_t)py << 4) + bx);
+            ir = s_drag_icon + row * 3;
+            /* Convert icon ink (1=black, 0=white) to VRAM bits (1=white, 0=black) */
+            p0 = (uint8_t)~ir[0];
+            p1 = (uint8_t)~ir[1];
+            p2 = (uint8_t)~ir[2];
+
+            if (bit_off == 0) {
+                d0 = p0; d1 = p1; d2 = p2;
+                if (g_video_mode == GEOS_VID_CGA) {
+                    uint16_t half = (uint16_t)py >> 1;
+                    uint16_t dst = (uint16_t)((half << 6) + (half << 4) + bx);
+                    if (py & 1) dst += 0x2000;
+                    vram_cga[dst] = d0;
+                    if (bx + 1 < GEOS_STRIDE) vram_cga[dst + 1] = d1;
+                    if (bx + 2 < GEOS_STRIDE) vram_cga[dst + 2] = d2;
+                } else if (g_video_mode == GEOS_VID_VGA) {
+                    uint16_t dst = (uint16_t)(3200 + ((uint16_t)py << 7) + ((uint16_t)py << 5) + bx);
+                    vram_vga[dst] = d0; vram_vga[dst + 80] = d0;
+                    if (bx + 1 < GEOS_STRIDE) { vram_vga[dst + 1] = d1; vram_vga[dst + 81] = d1; }
+                    if (bx + 2 < GEOS_STRIDE) { vram_vga[dst + 2] = d2; vram_vga[dst + 82] = d2; }
+                }
+            } else {
+                uint8_t rsh = (uint8_t)(8 - bit_off);
+                lm = (uint8_t)(0xFF >> bit_off);
+                rm = (uint8_t)(0xFF << rsh);
+                d0 = (uint8_t)((fb[src_off] & (uint8_t)~lm) | (p0 >> bit_off));
+                d1 = (uint8_t)((p0 << rsh) | (p1 >> bit_off));
+                d2 = (uint8_t)((p1 << rsh) | (p2 >> bit_off));
+                d3 = (bx + 3 < GEOS_STRIDE) ?
+                     (uint8_t)((fb[src_off + 3] & (uint8_t)~rm) | (p2 << rsh)) : 0;
+
+                if (g_video_mode == GEOS_VID_CGA) {
+                    uint16_t half = (uint16_t)py >> 1;
+                    uint16_t dst = (uint16_t)((half << 6) + (half << 4) + bx);
+                    if (py & 1) dst += 0x2000;
+                    vram_cga[dst] = d0;
+                    if (bx + 1 < GEOS_STRIDE) vram_cga[dst + 1] = d1;
+                    if (bx + 2 < GEOS_STRIDE) vram_cga[dst + 2] = d2;
+                    if (bx + 3 < GEOS_STRIDE) vram_cga[dst + 3] = d3;
+                } else if (g_video_mode == GEOS_VID_VGA) {
+                    uint16_t dst = (uint16_t)(3200 + ((uint16_t)py << 7) + ((uint16_t)py << 5) + bx);
+                    vram_vga[dst] = d0; vram_vga[dst + 80] = d0;
+                    if (bx + 1 < GEOS_STRIDE) { vram_vga[dst + 1] = d1; vram_vga[dst + 81] = d1; }
+                    if (bx + 2 < GEOS_STRIDE) { vram_vga[dst + 2] = d2; vram_vga[dst + 82] = d2; }
+                    if (bx + 3 < GEOS_STRIDE) { vram_vga[dst + 3] = d3; vram_vga[dst + 83] = d3; }
+                }
+            }
+        }
+        return;
     }
 
     for (row = 0; row < CURSOR_H; row++) {
@@ -485,13 +552,22 @@ static void cursor_stamp_vram(int16_t cx, int16_t cy) {
 
 static void cursor_erase_vram(int16_t cx, int16_t cy) {
     uint16_t bx0, bx1, y0, y1;
+    int16_t cw = s_drag_icon ? GEOS_ICON_W : CURSOR_W;
+    int16_t ch = s_drag_icon ? GEOS_ICON_H : CURSOR_H;
     if (cx < 0) cx = 0;
     if (cy < 0) cy = 0;
     bx0 = (uint16_t)(cx >> 3);
-    bx1 = (uint16_t)((cx + CURSOR_W + 7) >> 3);
+    bx1 = (uint16_t)((cx + cw + 7) >> 3);
     y0  = (uint16_t)cy;
-    y1  = (uint16_t)(cy + CURSOR_H - 1);
+    y1  = (uint16_t)(cy + ch - 1);
     blit_rect_to_vram(bx0, bx1, y0, y1);
+}
+
+void geos_cursor_set_icon(const uint8_t *icon24x21) {
+    uint8_t was_shown = g_input.cursor_shown;
+    if (was_shown) geos_cursor_hide();
+    s_drag_icon = icon24x21;
+    if (was_shown) geos_cursor_show();
 }
 
 /* =========================================================================
