@@ -195,9 +195,11 @@ void geos_bg_save_rect(int16_t x, int16_t y, int16_t w, int16_t h);
 void geos_recover_rect(int16_t x, int16_t y, int16_t w, int16_t h);
 
 /* Drawing primitives (operate on logical 640x200 framebuffer) */
-void geos_putpixel(int16_t x, int16_t y, uint8_t val);
-void geos_hline(int16_t x, int16_t y, int16_t w, uint8_t val);
-void geos_vline(int16_t x, int16_t y, int16_t h, uint8_t val);
+void    geos_putpixel(int16_t x, int16_t y, uint8_t val);
+uint8_t geos_getpixel(int16_t x, int16_t y);
+void    geos_hline(int16_t x, int16_t y, int16_t w, uint8_t val);
+void    geos_vline(int16_t x, int16_t y, int16_t h, uint8_t val);
+void    geos_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t val);
 void geos_rect_fill(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t pat);
 void geos_rect_frame(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t val);
 void geos_rect_invert(int16_t x, int16_t y, int16_t w, int16_t h);

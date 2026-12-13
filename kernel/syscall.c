@@ -642,9 +642,12 @@ void syscall_dispatch(syscall_regs_t __far *regs) {
     }
 
     case SYS_GET_ARGS: {
-        const uint16_t __far *hdr = (const uint16_t __far *)MK_FP(regs->cs, 2);
-        if (hdr[0] == 0x4248) {
-            regs->ax = hdr[1];
+        const uint16_t __far *cs_hdr = (const uint16_t __far *)MK_FP(regs->cs, 2);
+        const uint16_t __far *ds_hdr = (const uint16_t __far *)MK_FP(regs->ds, 2);
+        if (cs_hdr[0] == 0x4248) {
+            regs->ax = cs_hdr[1];
+        } else if (ds_hdr[0] == 0x4248) {
+            regs->ax = ds_hdr[1];
         } else {
             regs->ax = USER_ARGS_OFFSET;
         }

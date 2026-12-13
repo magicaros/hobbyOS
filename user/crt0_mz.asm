@@ -38,11 +38,12 @@ _cstart_:
     int 0x21
 
 .on_hobbyos:
-    ; Copy command-line args from PSP:0x0080 to DGROUP:0xFF00 (USER_ARGS_OFFSET)
+    ; Copy command-line args from PSP:0x0080 into DGROUP:__user_args
+    ; (also exposed via the 'HB' header at DGROUP:0x0002 for SYS_GET_ARGS)
     xor ch, ch
     mov cl, [es:0x0080]     ; length of args
     mov si, 0x0081          ; source in ES:0x0081
-    mov di, 0xFF00          ; dest in DS:0xFF00
+    mov di, __user_args     ; dest in DS:__user_args
     jcxz .no_args
 .copy_args:
     mov al, [es:si]
@@ -53,6 +54,21 @@ _cstart_:
 .no_args:
     mov byte [di], 0        ; null-terminate
 
+    ; Shrink MCB allocation from full 64 KB DGROUP down to actual stack_top
+    ; new_paras = (DGROUP - psp_seg) + ((stack_top + 15) >> 4)
+    mov ax, stack_top
+    add ax, 15
+    jc  .skip_shrink        ; DGROUP already ~64 KB
+    mov cl, 4
+    shr ax, cl
+    mov bx, es              ; BX = psp_seg (process MCB segment)
+    mov cx, ds
+    sub cx, bx              ; CX = DGROUP - psp_seg (PSP + CODE paragraphs)
+    add cx, ax              ; CX = total paragraphs needed
+    mov ah, 0x33            ; SYS_MEM_RESIZE
+    int 0x21
+.skip_shrink:
+
     call far _app_main
     mov ah, 0x00        ; SYS_EXIT (AL = return code from app_main)
     int 0x21
@@ -60,7 +76,13 @@ _cstart_:
     hlt
     jmp .hang
 
-section _DATA class=DATA
+section _DATA class=DATA align=16
+    dw 0x0000               ; DGROUP:0x0000 (keep near NULL unused)
+    dw 0x4248               ; DGROUP:0x0002 = 'HB' compact MZ args signature
+    dw __user_args          ; DGROUP:0x0004 = near offset of 256-byte args buffer
+__user_args:
+    times 256 db 0
+
 section CONST class=CONST
 msg_not_dos:
     db "This program requires hobbyOS.", 0x0D, 0x0A, "$"

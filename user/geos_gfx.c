@@ -799,6 +799,38 @@ void geos_putpixel(int16_t x, int16_t y, uint8_t val) {
     geos_dirty_add(x, y, 1, 1);
 }
 
+uint8_t geos_getpixel(int16_t x, int16_t y) {
+    const uint8_t __far *fb;
+    uint16_t off;
+    uint8_t mask;
+    if (x < 0 || x >= GEOS_W || y < 0 || y >= GEOS_H) return 0;
+    fb = (const uint8_t __far *)MK_FP(s_fb_seg, 0);
+    off = (uint16_t)(((uint16_t)y << 6) + ((uint16_t)y << 4) + ((uint16_t)x >> 3));
+    mask = (uint8_t)(0x80 >> (x & 7));
+    return (fb[off] & mask) ? 1 : 0;
+}
+
+void geos_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint8_t val) {
+    int16_t dx = x1 - x0;
+    int16_t dy = y1 - y0;
+    int16_t sx = (dx >= 0) ? 1 : -1;
+    int16_t sy = (dy >= 0) ? 1 : -1;
+    int16_t err;
+    if (dx < 0) dx = -dx;
+    if (dy < 0) dy = -dy;
+    err = dx - dy;
+
+    while (1) {
+        geos_putpixel(x0, y0, val);
+        if (x0 == x1 && y0 == y1) break;
+        {
+            int16_t e2 = err << 1;
+            if (e2 > -dy) { err -= dy; x0 += sx; }
+            if (e2 < dx)  { err += dx; y0 += sy; }
+        }
+    }
+}
+
 static uint8_t pattern_byte(uint8_t pat, uint16_t y) {
     switch (pat) {
     case PAT_BLACK:   return 0x00;
