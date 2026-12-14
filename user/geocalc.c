@@ -196,8 +196,22 @@ typedef struct {
 static uint8_t s_bsw_buf[1024];
 static uint8_t s_bsw_ok = 0;
 
+static void geos_path(const char *sub, char *out, uint16_t cap) {
+    const geos_session_t __far *sess = g_api->get_session();
+    uint16_t i = 0;
+    while (i + 1 < cap && sess->geos_root[i]) { out[i] = sess->geos_root[i]; i++; }
+    out[i] = '\0';
+    if (sub && sub[0]) {
+        if (sub[0] != '/') s_cat(out, "/");
+        s_cat(out, sub);
+    }
+}
+
 static void load_bsw_font(void) {
-    uint16_t rd = os_file_read("/GEOS/FONTS/BSW.FNT", (void __far *)s_bsw_buf, sizeof(s_bsw_buf));
+    char fp[80];
+    uint16_t rd;
+    geos_path("FONTS/BSW.FNT", fp, sizeof(fp));
+    rd = os_file_read(fp, (void __far *)s_bsw_buf, sizeof(s_bsw_buf));
     if (rd > sizeof(gfnt_hdr_t) &&
         s_bsw_buf[0] == 'G' && s_bsw_buf[1] == 'F' &&
         s_bsw_buf[2] == 'N' && s_bsw_buf[3] == 'T') {
@@ -1081,10 +1095,6 @@ static int import_csv(const char *path) {
 static const geos_fmenu_item_t s_m_app[] = {
     { "About geoCalc",  CMD_ABOUT,      1 },
     { 0,                0,              0 },
-    { "Note Pad",       CMD_DA_NOTEPAD, 1 },
-    { "Calculator",     CMD_DA_CALC,    1 },
-    { "System Info",    CMD_DA_SYSINFO, 1 },
-    { 0,                0,              0 },
     { "Quit to deskTop",CMD_QUIT,       1 }
 };
 
@@ -1131,7 +1141,7 @@ static const geos_fmenu_item_t s_m_dsp[] = {
 
 #define MENU_COUNT 5
 static geos_fmenu_t s_menus[MENU_COUNT] = {
-    { "geos",    0, 0,  7, s_m_app  },
+    { "geos",    0, 0,  3, s_m_app  },
     { "file",    0, 0,  7, s_m_file },
     { "edit",    0, 0,  5, s_m_edit },
     { "options", 0, 0,  7, s_m_opt  },
@@ -1392,7 +1402,8 @@ static int dispatch_cmd(uint16_t cmd) {
     case CMD_FILE_OPEN:
         {
             char p[80];
-            s_ncpy(p, s_doc_path[0] ? s_doc_path : "SYS:/GEOS/BUDGET.VLR", sizeof(p));
+            if (s_doc_path[0]) s_ncpy(p, s_doc_path, sizeof(p));
+            else geos_path("BUDGET.VLR", p, sizeof(p));
             if (g_api->dlg_input("Open Worksheet", "VLIR (.VLR) path:", p, sizeof(p)) && p[0]) {
                 load_vlir_sheet(p);
                 draw_all();
@@ -1401,7 +1412,7 @@ static int dispatch_cmd(uint16_t cmd) {
         break;
     case CMD_FILE_SAVE:
         if (!s_doc_path[0]) {
-            s_cpy(s_doc_path, "SYS:/GEOS/BUDGET.VLR");
+            geos_path("BUDGET.VLR", s_doc_path, sizeof(s_doc_path));
             if (!g_api->dlg_input("Save Worksheet", "Save as (.VLR):", s_doc_path, sizeof(s_doc_path))) {
                 s_doc_path[0] = '\0';
                 break;
@@ -1415,7 +1426,8 @@ static int dispatch_cmd(uint16_t cmd) {
     case CMD_FILE_SAVEAS:
         {
             char p[80];
-            s_ncpy(p, s_doc_path[0] ? s_doc_path : "SYS:/GEOS/BUDGET.VLR", sizeof(p));
+            if (s_doc_path[0]) s_ncpy(p, s_doc_path, sizeof(p));
+            else geos_path("BUDGET.VLR", p, sizeof(p));
             if (g_api->dlg_input("Save As", "VLIR (.VLR) path:", p, sizeof(p)) && p[0]) {
                 s_ncpy(s_doc_path, p, sizeof(s_doc_path));
                 if (save_vlir_sheet(s_doc_path) == 0) {
@@ -1427,7 +1439,7 @@ static int dispatch_cmd(uint16_t cmd) {
         break;
     case CMD_FILE_IMPCSV:
         {
-            char p[80]; s_cpy(p, "SYS:/GEOS/SHEET.CSV");
+            char p[80]; geos_path("SHEET.CSV", p, sizeof(p));
             if (g_api->dlg_input("Import CSV", "Input .CSV path:", p, sizeof(p)) && p[0]) {
                 if (import_csv(p) == 0) draw_all();
                 else g_api->dlg_alert("Import Failed", "Could not read:", p);
@@ -1436,7 +1448,7 @@ static int dispatch_cmd(uint16_t cmd) {
         break;
     case CMD_FILE_EXPCSV:
         {
-            char p[80]; s_cpy(p, "SYS:/GEOS/SHEET.CSV");
+            char p[80]; geos_path("SHEET.CSV", p, sizeof(p));
             if (g_api->dlg_input("Export CSV", "Output .CSV path:", p, sizeof(p)) && p[0]) {
                 if (export_csv(p) == 0) g_api->dlg_alert("Exported", "Wrote CSV file:", p);
                 else g_api->dlg_alert("Export Failed", "Could not write:", p);
@@ -1531,14 +1543,14 @@ void app_main(void) {
     g_api->cursor_show();
 
     if (self_test) {
-        static const char *tp = "SYS:/GEOS/CTEST.VLR";
+        char tp[80];
         /* Verify live Budget formulas: B12=$504.83, C12=$328.92, D12=$175.92, G6=$352.80, G7=$552.80 */
         if (s_grid[11][1].val != 50483L || s_grid[11][2].val != 32892L ||
             s_grid[11][3].val != 17591L && s_grid[11][3].val != 17592L ||
             s_grid[5][6].val != 35280L || s_grid[6][6].val != 55280L) {
             g_api->app_exit(1);
         }
-        os_mkdir("SYS:/GEOS");
+        geos_path("CTEST.VLR", tp, sizeof(tp));
         if (save_vlir_sheet(tp) != 0) { g_api->app_exit(1); }
         clear_sheet();
         load_vlir_sheet(tp);

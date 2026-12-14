@@ -109,6 +109,7 @@ typedef struct {
     uint8_t  buttons;      /* bit 0 = left, bit 1 = right */
     uint8_t  prev_buttons;
     uint8_t  has_hw_mouse;
+    uint8_t  emu_mouse;    /* 1 = Ctrl+M keyboard mouse emulation active */
     uint8_t  cursor_shown;
     int16_t  cursor_x;
     int16_t  cursor_y;
@@ -155,7 +156,7 @@ typedef struct {
  * ========================================================================= */
 #define GEOS_MENU_BAR_H     14
 #define GEOS_MAX_MENUS      8
-#define GEOS_MAX_MENU_ITEMS 10
+#define GEOS_MAX_MENU_ITEMS 12
 
 typedef struct {
     const char *label;      /* NULL = horizontal separator line */
@@ -233,6 +234,7 @@ int  vlir_read_header(const char *path, vlir_header_t *hdr);
 int  vlir_read_record(const char *path, uint8_t rec_idx, void __far *buf, uint16_t max_len);
 int  vlir_write_record(const char *path, uint8_t rec_idx, const void __far *data, uint16_t len);
 
+void geos_scrap_set_root(const char *geos_root);
 void geos_scrap_get_dir(char *out_dir, uint16_t max_len);
 int  geos_scrap_write_text(const char *text, uint16_t len);
 int  geos_scrap_read_text(char *buf, uint16_t max_len);
@@ -269,11 +271,8 @@ int  geos_dlg_confirm(const char *title, const char *line1, const char *line2);
 int  geos_dlg_input(const char *title, const char *prompt, char *buf, uint16_t max_len);
 
 /* =========================================================================
- * Desk Accessories (user/geos_da.c)
+ * Built-in Quick Text Viewer (Standalone DAs live in /GEOS/DA/*.DA)
  * ========================================================================= */
-void geos_da_notepad(const char *opt_path);
-void geos_da_calculator(void);
-void geos_da_sysinfo(void);
 void geos_da_view_text(const char *path);
 
 /* =========================================================================

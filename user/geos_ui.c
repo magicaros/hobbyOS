@@ -161,6 +161,7 @@ uint8_t geos_icon_for_file(const char *name, uint8_t attr) {
     if (has_ext(name, "COM")) return ICON_CPM;
     if (has_ext(name, "BAS")) return ICON_BASIC;
     if (has_ext(name, "VLR") || has_ext(name, "GEO")) return ICON_VLIR;
+    if (has_ext(name, "DA")) return ICON_DA;
     if (has_ext(name, "TXT") || has_ext(name, "MD") || has_ext(name, "SH") || has_ext(name, "SCR"))
         return ICON_TEXT;
     if (has_ext(name, "C") || has_ext(name, "H") || has_ext(name, "ASM") ||
@@ -205,10 +206,24 @@ void geos_menu_layout(geos_menu_t *menus, uint8_t count) {
 
 void geos_menu_draw_bar(const geos_menu_t *menus, uint8_t count, int8_t active_idx) {
     uint8_t i;
-    geos_rect_fill(0, 0, GEOS_W, GEOS_MENU_BAR_H - 1, PAT_WHITE);
-    geos_hline(0, GEOS_MENU_BAR_H - 1, GEOS_W, 0);
+    int16_t menu_end, y;
+
+    if (count == 0) return;
+    menu_end = menus[count - 1].x + menus[count - 1].w + 2;
+    if (menu_end > GEOS_W - 1) menu_end = GEOS_W - 1;
+
+    /* Compact framed GEOS menu bar (leaves title tabs / desktop strip untouched!) */
+    geos_rect_fill(0, 0, menu_end, GEOS_MENU_BAR_H - 1, PAT_WHITE);
+    geos_hline(0, GEOS_MENU_BAR_H - 1, menu_end + 1, 0);
+    geos_vline(menu_end, 0, GEOS_MENU_BAR_H, 0);
 
     for (i = 0; i < count; i++) {
+        if (i > 0) {
+            int16_t dx = menus[i].x - 1;
+            for (y = 2; y < GEOS_MENU_BAR_H - 2; y += 2) {
+                geos_putpixel(dx, y, 0);
+            }
+        }
         if ((int8_t)i == active_idx) {
             geos_rect_fill(menus[i].x, 1, menus[i].w, GEOS_MENU_BAR_H - 2, PAT_BLACK);
             geos_draw_text(menus[i].x + 7, 3, menus[i].title, 1);
@@ -329,7 +344,7 @@ uint16_t geos_menu_track(const geos_menu_t *menus, uint8_t count, int8_t start_i
         }
 
         /* Only update menu/item highlight from mouse when mouse actually moved */
-        if (g_input.has_hw_mouse && (g_input.x != last_mx || g_input.y != last_my)) {
+        if ((g_input.has_hw_mouse || g_input.emu_mouse) && (g_input.x != last_mx || g_input.y != last_my)) {
             last_mx = g_input.x;
             last_my = g_input.y;
             if (g_input.y < GEOS_MENU_BAR_H) {
@@ -690,7 +705,7 @@ int geos_dlg_input(const char *title, const char *prompt, char *buf, uint16_t ma
                 anchor = cur;
                 redraw = 1;
                 /* Support click-and-drag text selection */
-                while (g_input.has_hw_mouse && (g_input.buttons & 1)) {
+                while ((g_input.has_hw_mouse || g_input.emu_mouse) && (g_input.buttons & 1)) {
                     uint16_t ncur;
                     geos_input_poll(0, 0, 0);
                     ncur = input_hit_char(buf, len, g_input.x - (ix + 4));

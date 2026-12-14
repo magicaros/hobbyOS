@@ -61,6 +61,118 @@ static uint16_t    s_slot_seg = 0;
 static geos_task_t s_tasks[GEOS_MAX_TASKS];
 static int8_t      s_cur_task = -1;
 static uint8_t     s_in_task  = 0;
+static uint8_t     s_in_da    = 0;
+
+/* Auto-discovered Desk Accessories in <geos_root>/DA/*.DA */
+#define GEOS_MAX_DAS  6
+#define CMD_DA_BASE   0xFF00U
+static uint8_t s_da_count = 0;
+static char    s_da_names[GEOS_MAX_DAS][18];
+static char    s_da_paths[GEOS_MAX_DAS][64];
+static char    s_geos_root[40] = "SYS:/GEOS";
+
+static void build_geos_path(const char *sub, char *out, uint16_t max_len) {
+    g_strncpy(out, s_geos_root, max_len);
+    if (sub && sub[0]) {
+        if (sub[0] != '/') g_strcat(out, "/");
+        g_strcat(out, sub);
+    }
+}
+
+/* Auto-detect GEOS root from override, current directory/volume, or SYS:/GEOS fallback */
+static void detect_geos_root(const char *opt_root) {
+    char cwd[80], probe[96], vol[16];
+    uint16_t i;
+
+    if (opt_root && opt_root[0]) {
+        uint16_t n = g_strlen(opt_root);
+        g_strncpy(s_geos_root, opt_root, sizeof(s_geos_root));
+        while (n > 1 && s_geos_root[n - 1] == '/') s_geos_root[--n] = '\0';
+        geos_scrap_set_root(s_geos_root);
+        return;
+    }
+
+    cwd[0] = '\0';
+    if (os_getcwd(cwd, sizeof(cwd)) == 0 && cwd[0]) {
+        /* 1. Check if already inside a GEOS directory (<cwd>/DESKTOP.GEO) */
+        uint16_t clen = g_strlen(cwd);
+        while (clen > 1 && cwd[clen - 1] == '/') cwd[--clen] = '\0';
+        g_strncpy(probe, cwd, sizeof(probe));
+        g_strcat(probe, "/DESKTOP.GEO");
+        if (os_file_size(probe) > 0) {
+            g_strncpy(s_geos_root, cwd, sizeof(s_geos_root));
+            geos_scrap_set_root(s_geos_root);
+            return;
+        }
+        /* 2. Check <current_volume>/GEOS/DESKTOP.GEO */
+        for (i = 0; cwd[i] && cwd[i] != ':' && i + 2 < sizeof(vol); i++) {
+            vol[i] = cwd[i];
+        }
+        if (cwd[i] == ':') {
+            vol[i] = ':'; vol[i + 1] = '\0';
+            g_strcpy(probe, vol);
+            g_strcat(probe, "/GEOS/DESKTOP.GEO");
+            if (os_file_size(probe) > 0) {
+                g_strcpy(s_geos_root, vol);
+                g_strcat(s_geos_root, "/GEOS");
+                geos_scrap_set_root(s_geos_root);
+                return;
+            }
+        }
+    }
+
+    /* 3. Fallback to boot volume SYS:/GEOS */
+    g_strcpy(s_geos_root, "SYS:/GEOS");
+    geos_scrap_set_root(s_geos_root);
+}
+
+static int ends_with_da(const char *p) {
+    uint16_t n = g_strlen(p);
+    if (n < 3) return 0;
+    return (p[n - 3] == '.' &&
+            (p[n - 2] == 'd' || p[n - 2] == 'D') &&
+            (p[n - 1] == 'a' || p[n - 1] == 'A'));
+}
+
+static void format_da_label(const char *fname, char *out) {
+    uint16_t n = 0;
+    if (g_stricmp(fname, "NOTEPAD.DA") == 0) { g_strcpy(out, "Note Pad"); return; }
+    if (g_stricmp(fname, "CALC.DA") == 0)    { g_strcpy(out, "Calculator"); return; }
+    if (g_stricmp(fname, "SYSINFO.DA") == 0) { g_strcpy(out, "System Info"); return; }
+    if (g_stricmp(fname, "MUSIC.DA") == 0)   { g_strcpy(out, "Music Player"); return; }
+    while (fname[n] && fname[n] != '.' && n < 15) {
+        char c = fname[n];
+        if (n == 0) {
+            if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+        } else {
+            if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        }
+        out[n++] = c;
+    }
+    out[n] = '\0';
+}
+
+static void scan_da_dir(void) {
+    char old_cwd[80], da_dir[56];
+    os_dir_entry_t ent;
+    uint16_t idx = 0;
+    s_da_count = 0;
+    old_cwd[0] = '\0';
+    os_getcwd(old_cwd, sizeof(old_cwd));
+    build_geos_path("DA", da_dir, sizeof(da_dir));
+    if (os_chdir(da_dir) != 0) return;
+    while (s_da_count < GEOS_MAX_DAS && os_dir_entry(idx, &ent) == 0) {
+        idx++;
+        if (ent.attr & OS_ATTR_DIRECTORY) continue;
+        if (!ends_with_da(ent.name)) continue;
+        format_da_label(ent.name, s_da_names[s_da_count]);
+        g_strncpy(s_da_paths[s_da_count], da_dir, sizeof(s_da_paths[0]));
+        g_strcat(s_da_paths[s_da_count], "/");
+        g_strcat(s_da_paths[s_da_count], ent.name);
+        s_da_count++;
+    }
+    if (old_cwd[0]) os_chdir(old_cwd);
+}
 
 /* Standard MS-DOS MZ Header */
 #pragma pack(push, 1)
@@ -108,12 +220,22 @@ static void draw_tasks_badge(void) {
     char label[16], num[8];
     uint8_t cnt = count_active_tasks();
     if (cnt == 0) cnt = 1;
-    g_strcpy(label, "Tasks:");
     g_u16_to_str(cnt, num);
-    g_strcat(label, num);
+    geos_rect_fill(TASK_BADGE_X - 2, 0, GEOS_W - (TASK_BADGE_X - 2), GEOS_MENU_BAR_H, PAT_GRAY50);
     geos_rect_fill(TASK_BADGE_X, 1, 66, GEOS_MENU_BAR_H - 2, PAT_WHITE);
     geos_rect_frame(TASK_BADGE_X, 1, 66, GEOS_MENU_BAR_H - 2, 0);
-    geos_draw_text(TASK_BADGE_X + 6, 3, label, 0);
+    if (g_input.emu_mouse) {
+        /* Show crisp inverted [M] badge inside top-right box when Ctrl+M mouse emu is active */
+        geos_rect_fill(TASK_BADGE_X + 2, 2, 13, GEOS_MENU_BAR_H - 4, PAT_BLACK);
+        geos_draw_text(TASK_BADGE_X + 4, 3, "M", 1);
+        g_strcpy(label, "Tsk:");
+        g_strcat(label, num);
+        geos_draw_text(TASK_BADGE_X + 18, 3, label, 0);
+    } else {
+        g_strcpy(label, "Tasks:");
+        g_strcat(label, num);
+        geos_draw_text(TASK_BADGE_X + 6, 3, label, 0);
+    }
 }
 
 /* =========================================================================
@@ -336,7 +458,8 @@ static int task_swap_in(uint8_t idx) {
 /* =========================================================================
  * Built-In .GEO MZ Loader (loads directly into fixed s_slot_seg!)
  * ========================================================================= */
-static int task_load_mz(uint8_t idx, const char *path, const char *args) {
+static int slot_load_mz_ctx(const char *path, const char *args,
+                            geos_task_ctx_t *out_ctx, uint16_t *out_paras) {
     mz_hdr_t hdr;
     uint32_t fbytes, hbytes, ibytes, foff;
     uint16_t psp_seg, load_seg, used_paras, i;
@@ -410,18 +533,27 @@ static int task_load_mz(uint8_t idx, const char *path, const char *args) {
         *patch += load_seg;
     }
 
-    /* Initialize task descriptor */
+    out_ctx->cs         = load_seg + hdr.e_cs;
+    out_ctx->ip         = hdr.e_ip;
+    out_ctx->ss         = load_seg + hdr.e_ss;
+    out_ctx->sp         = hdr.e_sp;
+    out_ctx->es         = psp_seg;
+    out_ctx->is_resumed = 0;
+    if (out_paras) *out_paras = used_paras;
+    return 0;
+}
+
+static int task_load_mz(uint8_t idx, const char *path, const char *args) {
+    geos_task_ctx_t ctx;
+    uint16_t used_paras = 0;
+    int rc = slot_load_mz_ctx(path, args, &ctx, &used_paras);
+    if (rc != 0) return rc;
     g_memset(&s_tasks[idx], 0, sizeof(s_tasks[idx]));
     s_tasks[idx].active     = 1;
     s_tasks[idx].used_paras = used_paras;
     g_strncpy(s_tasks[idx].path, path, sizeof(s_tasks[idx].path));
     extract_task_name(path, s_tasks[idx].name);
-    s_tasks[idx].ctx.cs         = load_seg + hdr.e_cs;
-    s_tasks[idx].ctx.ip         = hdr.e_ip;
-    s_tasks[idx].ctx.ss         = load_seg + hdr.e_ss;
-    s_tasks[idx].ctx.sp         = hdr.e_sp;
-    s_tasks[idx].ctx.es         = psp_seg;
-    s_tasks[idx].ctx.is_resumed = 0;
+    s_tasks[idx].ctx        = ctx;
     return 0;
 }
 
@@ -574,23 +706,47 @@ static uint8_t marshal_menus(const geos_fmenu_t __far *fmenus, uint8_t count) {
     if (count > GEOS_MAX_MENUS) count = GEOS_MAX_MENUS;
     for (i = 0; i < count; i++) {
         uint8_t ic = fmenus[i].count;
-        if (ic > GEOS_MAX_MENU_ITEMS) ic = GEOS_MAX_MENU_ITEMS;
+        uint8_t out_j = 0;
+        uint8_t inject_da = 0;
         far_to_near_str(s_m_titles[i], fmenus[i].title, sizeof(s_m_titles[i]));
+        if (i == 0 && g_stricmp(s_m_titles[i], "geos") == 0 && s_da_count > 0) {
+            inject_da = 1;
+        }
         s_m_hdrs[i].title = s_m_titles[i];
         s_m_hdrs[i].x     = fmenus[i].x;
         s_m_hdrs[i].w     = fmenus[i].w;
-        s_m_hdrs[i].count = ic;
         s_m_hdrs[i].items = s_m_items[i];
-        for (j = 0; j < ic; j++) {
+        for (j = 0; j < ic && out_j < GEOS_MAX_MENU_ITEMS; j++) {
             if (fmenus[i].items[j].label) {
-                far_to_near_str(s_m_labels[i][j], fmenus[i].items[j].label, sizeof(s_m_labels[i][j]));
-                s_m_items[i][j].label = s_m_labels[i][j];
+                far_to_near_str(s_m_labels[i][out_j], fmenus[i].items[j].label, sizeof(s_m_labels[i][out_j]));
+                s_m_items[i][out_j].label = s_m_labels[i][out_j];
             } else {
-                s_m_items[i][j].label = 0;
+                s_m_items[i][out_j].label = 0;
             }
-            s_m_items[i][j].cmd_id  = fmenus[i].items[j].cmd_id;
-            s_m_items[i][j].enabled = fmenus[i].items[j].enabled;
+            s_m_items[i][out_j].cmd_id  = fmenus[i].items[j].cmd_id;
+            s_m_items[i][out_j].enabled = fmenus[i].items[j].enabled;
+            out_j++;
+
+            /* Auto-inject discovered /GEOS/DA/*.DA plugins right after first separator in 'geos' menu */
+            if (inject_da && !fmenus[i].items[j].label) {
+                uint8_t k;
+                for (k = 0; k < s_da_count && out_j + 2 < GEOS_MAX_MENU_ITEMS; k++) {
+                    g_strncpy(s_m_labels[i][out_j], s_da_names[k], sizeof(s_m_labels[i][out_j]));
+                    s_m_items[i][out_j].label   = s_m_labels[i][out_j];
+                    s_m_items[i][out_j].cmd_id  = (uint16_t)(CMD_DA_BASE + k);
+                    s_m_items[i][out_j].enabled = 1;
+                    out_j++;
+                }
+                if (out_j < GEOS_MAX_MENU_ITEMS) {
+                    s_m_items[i][out_j].label   = 0;
+                    s_m_items[i][out_j].cmd_id  = 0;
+                    s_m_items[i][out_j].enabled = 0;
+                    out_j++;
+                }
+                inject_da = 0;
+            }
         }
+        s_m_hdrs[i].count = out_j;
     }
     return count;
 }
@@ -660,12 +816,21 @@ void __far __cdecl api_cursor_set_icon(const uint8_t __far *icon24x21) {
     }
 }
 
+static geos_api_t s_api;
+
 void __far __cdecl api_input_poll(uint16_t __far *out_key, uint8_t __far *out_click,
                                   uint8_t __far *out_rclick, int16_t __far *out_x,
                                   int16_t __far *out_y, uint8_t __far *out_btns) {
     uint16_t k;
     uint8_t c, rc;
+    uint8_t prev_emu = g_input.emu_mouse;
     geos_input_poll(&k, &c, &rc);
+
+    if (g_input.emu_mouse != prev_emu) {
+        s_api.has_hw_mouse = (uint8_t)(g_input.has_hw_mouse || g_input.emu_mouse);
+        draw_tasks_badge();
+        geos_flush();
+    }
 
     /* Global Task Switcher trigger: F9 or clicking [Tasks: N] badge in menu bar */
     if (s_in_task && s_cur_task >= 0 &&
@@ -718,10 +883,22 @@ void __far __cdecl api_menu_draw_bar(const geos_fmenu_t __far *menus,
 }
 uint16_t __far __cdecl api_menu_track(const geos_fmenu_t __far *menus,
                                       uint8_t count, int8_t start_idx) {
-    uint8_t n = marshal_menus(menus, count);
-    uint16_t cmd = geos_menu_track(s_m_hdrs, n, start_idx);
+    uint8_t n;
+    uint16_t cmd;
+    scan_da_dir();
+    n = marshal_menus(menus, count);
+    cmd = geos_menu_track(s_m_hdrs, n, start_idx);
     draw_tasks_badge();
     geos_flush();
+    if (cmd >= CMD_DA_BASE && cmd < (uint16_t)(CMD_DA_BASE + s_da_count)) {
+        uint8_t da_idx = (uint8_t)(cmd - CMD_DA_BASE);
+        g_strncpy(s_next_path, s_da_paths[da_idx], sizeof(s_next_path));
+        s_next_args[0] = '\0';
+        if (s_in_task && s_cur_task >= 0) {
+            geos_task_yield(TASK_YIELD_EXEC_DA, &s_tasks[s_cur_task].ctx);
+        }
+        return 0;
+    }
     return cmd;
 }
 void __far __cdecl api_dlg_alert(const char __far *title, const char __far *l1, const char __far *l2) {
@@ -820,13 +997,27 @@ void __far __cdecl api_swap_restore(geos_swap_t __far *sw) {
     g_fmemcpy(sw, (const void __far *)&tmp, sizeof(tmp));
 }
 void __far __cdecl api_da_notepad(const char __far *opt_path) {
-    if (opt_path && opt_path[0]) {
-        far_to_near_str(s_str1, opt_path, sizeof(s_str1));
-        geos_da_notepad(s_str1);
-    } else geos_da_notepad(0);
+    build_geos_path("DA/NOTEPAD.DA", s_next_path, sizeof(s_next_path));
+    if (opt_path && opt_path[0]) far_to_near_str(s_next_args, opt_path, sizeof(s_next_args));
+    else s_next_args[0] = '\0';
+    if (s_in_task && s_cur_task >= 0) {
+        geos_task_yield(TASK_YIELD_EXEC_DA, &s_tasks[s_cur_task].ctx);
+    }
 }
-void __far __cdecl api_da_calculator(void) { geos_da_calculator(); }
-void __far __cdecl api_da_sysinfo(void) { geos_da_sysinfo(); }
+void __far __cdecl api_da_calculator(void) {
+    build_geos_path("DA/CALC.DA", s_next_path, sizeof(s_next_path));
+    s_next_args[0] = '\0';
+    if (s_in_task && s_cur_task >= 0) {
+        geos_task_yield(TASK_YIELD_EXEC_DA, &s_tasks[s_cur_task].ctx);
+    }
+}
+void __far __cdecl api_da_sysinfo(void) {
+    build_geos_path("DA/SYSINFO.DA", s_next_path, sizeof(s_next_path));
+    s_next_args[0] = '\0';
+    if (s_in_task && s_cur_task >= 0) {
+        geos_task_yield(TASK_YIELD_EXEC_DA, &s_tasks[s_cur_task].ctx);
+    }
+}
 void __far __cdecl api_da_view_text(const char __far *path) {
     far_to_near_str(s_str1, path, sizeof(s_str1));
     geos_da_view_text(s_str1);
@@ -838,7 +1029,8 @@ void __far __cdecl api_exec_geo(const char __far *geo_path, const char __far *ar
     far_to_near_str(s_next_path, geo_path, sizeof(s_next_path));
     far_to_near_str(s_next_args, args, sizeof(s_next_args));
     if (s_in_task && s_cur_task >= 0) {
-        geos_task_yield(TASK_YIELD_EXEC_GEO, &s_tasks[s_cur_task].ctx);
+        geos_task_yield(ends_with_da(s_next_path) ? TASK_YIELD_EXEC_DA : TASK_YIELD_EXEC_GEO,
+                        &s_tasks[s_cur_task].ctx);
     }
 }
 
@@ -859,7 +1051,7 @@ void __far __cdecl api_request_quit(void) {
 
 void __far __cdecl api_app_exit(uint8_t code) {
     (void)code;
-    if (s_in_task) {
+    if (s_in_task || s_in_da) {
         geos_task_yield(TASK_YIELD_EXIT, 0);
     }
 }
@@ -1012,9 +1204,13 @@ static int run_self_test(uint8_t force_cga) {
     geos_int60_install(get_ds(), (uint16_t)&s_api, (uint16_t)(s_api_stack + sizeof(s_api_stack)));
 
     /* 1. Load DESKTOP.GEO into Task 0 and run /t */
-    if (task_load_mz(0, "/GEOS/DESKTOP.GEO", "/t") != 0) {
-        os_puts("GEOS TEST FAIL: load DESKTOP.GEO\n");
-        goto fail;
+    {
+        char p[80];
+        build_geos_path("DESKTOP.GEO", p, sizeof(p));
+        if (task_load_mz(0, p, "/t") != 0) {
+            os_puts("GEOS TEST FAIL: load DESKTOP.GEO\n");
+            goto fail;
+        }
     }
     s_cur_task = 0;
     s_in_task = 1;
@@ -1030,9 +1226,13 @@ static int run_self_test(uint8_t force_cga) {
         os_puts("GEOS TEST FAIL: task_swap_out(0)\n");
         goto fail;
     }
-    if (task_load_mz(1, "/GEOS/APPS/GEOPAINT.GEO", "/t") != 0) {
-        os_puts("GEOS TEST FAIL: load GEOPAINT.GEO\n");
-        goto fail;
+    {
+        char p[80];
+        build_geos_path("APPS/GEOPAINT.GEO", p, sizeof(p));
+        if (task_load_mz(1, p, "/t") != 0) {
+            os_puts("GEOS TEST FAIL: load GEOPAINT.GEO\n");
+            goto fail;
+        }
     }
     s_cur_task = 1;
     s_in_task = 1;
@@ -1044,9 +1244,13 @@ static int run_self_test(uint8_t force_cga) {
     }
     s_tasks[1].active = 0;
 
-    if (task_load_mz(2, "/GEOS/APPS/GEOWRITE.GEO", "/t") != 0) {
-        os_puts("GEOS TEST FAIL: load GEOWRITE.GEO\n");
-        goto fail;
+    {
+        char p[80];
+        build_geos_path("APPS/GEOWRITE.GEO", p, sizeof(p));
+        if (task_load_mz(2, p, "/t") != 0) {
+            os_puts("GEOS TEST FAIL: load GEOWRITE.GEO\n");
+            goto fail;
+        }
     }
     s_cur_task = 2;
     s_in_task = 1;
@@ -1058,9 +1262,13 @@ static int run_self_test(uint8_t force_cga) {
     }
     s_tasks[2].active = 0;
 
-    if (task_load_mz(3, "/GEOS/APPS/GEOCALC.GEO", "/t") != 0) {
-        os_puts("GEOS TEST FAIL: load GEOCALC.GEO\n");
-        goto fail;
+    {
+        char p[80];
+        build_geos_path("APPS/GEOCALC.GEO", p, sizeof(p));
+        if (task_load_mz(3, p, "/t") != 0) {
+            os_puts("GEOS TEST FAIL: load GEOCALC.GEO\n");
+            goto fail;
+        }
     }
     s_cur_task = 3;
     s_in_task = 1;
@@ -1072,7 +1280,31 @@ static int run_self_test(uint8_t force_cga) {
     }
     s_tasks[3].active = 0;
 
-    /* 3. Swap Task 0 back in from EMS/XMS/Disk */
+    /* 3. Verify dynamic /GEOS/DA/*.DA auto-discovery & overlay execution */
+    scan_da_dir();
+    if (s_da_count < 3) {
+        os_puts("GEOS TEST FAIL: scan_da_dir < 3 DAs\n");
+        goto fail;
+    }
+    {
+        uint8_t k;
+        for (k = 0; k < s_da_count; k++) {
+            geos_task_ctx_t da_ctx;
+            if (slot_load_mz_ctx(s_da_paths[k], "/t", &da_ctx, 0) != 0) {
+                os_puts("GEOS TEST FAIL: load DA\n");
+                goto fail;
+            }
+            s_in_da = 1;
+            reason = geos_task_resume(&da_ctx);
+            s_in_da = 0;
+            if (reason != TASK_YIELD_EXIT) {
+                os_puts("GEOS TEST FAIL: DA yield\n");
+                goto fail;
+            }
+        }
+    }
+
+    /* 4. Swap Task 0 back in from EMS/XMS/Disk */
     if (task_swap_in(0) != 0) {
         os_puts("GEOS TEST FAIL: task_swap_in(0)\n");
         goto fail;
@@ -1102,10 +1334,13 @@ void app_main(void) {
     uint8_t self_test = 0;
     char initial_app[96];
     char initial_args[128];
+    char opt_root[40];
+    char desk_path[80];
     int rc;
 
     initial_app[0] = '\0';
     initial_args[0] = '\0';
+    opt_root[0] = '\0';
     g_memset(&s_session, 0, sizeof(s_session));
     g_memset(s_tasks, 0, sizeof(s_tasks));
 
@@ -1118,6 +1353,12 @@ void app_main(void) {
                     self_test = 1; p += 2;
                 } else if ((p[1] == 'c' || p[1] == 'C') && (p[2] == 'g' || p[2] == 'G')) {
                     force_cga = 1; while (*p && *p != ' ') p++;
+                } else if ((p[1] == 'd' || p[1] == 'D') && (p[2] == ' ' || p[2] == ':' || p[2] == '=')) {
+                    uint16_t n = 0;
+                    p += 2;
+                    while (*p == ' ' || *p == ':' || *p == '=') p++;
+                    while (*p && *p != ' ' && n + 1 < sizeof(opt_root)) opt_root[n++] = *p++;
+                    opt_root[n] = '\0';
                 } else {
                     uint16_t n = 0;
                     while (*p && *p != ' ' && n + 1 < sizeof(initial_app)) initial_app[n++] = *p++;
@@ -1134,6 +1375,10 @@ void app_main(void) {
             while (*p == ' ') p++;
         }
     }
+
+    detect_geos_root(opt_root);
+    g_strncpy(s_session.geos_root, s_geos_root, sizeof(s_session.geos_root));
+    build_geos_path("DESKTOP.GEO", desk_path, sizeof(desk_path));
 
     if (self_test) {
         os_exit((uint8_t)run_self_test(force_cga));
@@ -1159,11 +1404,13 @@ void app_main(void) {
     s_api.has_hw_mouse = g_input.has_hw_mouse;
     geos_int60_install(get_ds(), (uint16_t)&s_api, (uint16_t)(s_api_stack + sizeof(s_api_stack)));
 
-    if (task_load_mz(0, initial_app[0] ? initial_app : "/GEOS/DESKTOP.GEO", initial_args) != 0) {
+    if (task_load_mz(0, initial_app[0] ? initial_app : desk_path, initial_args) != 0) {
         os_mem_free(s_slot_seg);
         geos_int60_uninstall();
         geos_gfx_shutdown();
-        os_puts("GEOS: Failed to load /GEOS/DESKTOP.GEO\n");
+        os_puts("GEOS: Failed to load DESKTOP.GEO from ");
+        os_puts(s_geos_root);
+        os_puts("\n");
         os_exit(1);
     }
     s_cur_task = 0;
@@ -1209,6 +1456,21 @@ void app_main(void) {
             } else {
                 geos_dlg_alert("Swap Failed", "Not enough EMS/XMS/disk to suspend task.", 0);
             }
+        } else if (reason == TASK_YIELD_EXEC_DA) {
+            /* Modal Desk Accessory overlay: keep current screen visible underneath! */
+            if (task_swap_out((uint8_t)s_cur_task) == 0) {
+                geos_task_ctx_t da_ctx;
+                if (slot_load_mz_ctx(s_next_path, s_next_args, &da_ctx, 0) == 0) {
+                    s_in_da = 1;
+                    geos_task_resume(&da_ctx);
+                    s_in_da = 0;
+                } else {
+                    geos_dlg_alert("Desk Accessory", "Could not load .DA:", s_next_path);
+                }
+                task_swap_in((uint8_t)s_cur_task);
+            } else {
+                geos_dlg_alert("Desk Accessory", "Not enough EMS/XMS/disk to swap app.", 0);
+            }
         } else if (reason == TASK_YIELD_EXEC_CLI) {
             /* Suspend current .GEO task cleanly, run CLI program in 80x25 text mode, restore! */
             geos_cursor_hide();
@@ -1235,8 +1497,8 @@ void app_main(void) {
             if (next >= 0) {
                 s_cur_task = next;
                 task_swap_in((uint8_t)s_cur_task);
-            } else if (g_stricmp(s_tasks[ended].path, "/GEOS/DESKTOP.GEO") != 0) {
-                if (task_load_mz(0, "/GEOS/DESKTOP.GEO", "") == 0) s_cur_task = 0;
+            } else if (g_stricmp(s_tasks[ended].path, desk_path) != 0) {
+                if (task_load_mz(0, desk_path, "") == 0) s_cur_task = 0;
                 else break;
             } else {
                 break;

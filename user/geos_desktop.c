@@ -89,10 +89,6 @@ static void u32_str(uint32_t v, char *o) {
 static const geos_fmenu_item_t s_menu_os[] = {
     { "About GEOS...",  CMD_ABOUT,      1 },
     { 0,                0,              0 },
-    { "Note Pad",       CMD_DA_NOTEPAD, 1 },
-    { "Calculator",     CMD_DA_CALC,    1 },
-    { "System Info",    CMD_DA_SYSINFO, 1 },
-    { 0,                0,              0 },
     { "Quit to Shell",  CMD_QUIT,       1 }
 };
 
@@ -124,7 +120,7 @@ static const geos_fmenu_item_t s_menu_scrap[] = {
 };
 
 static geos_fmenu_t s_menus[5] = {
-    { "geos",  0, 0, 7, s_menu_os    },
+    { "geos",  0, 0, 3, s_menu_os    },
     { "file",  0, 0, 7, s_menu_file  },
     { "view",  0, 0, 4, s_menu_view  },
     { "disk",  0, 0, 2, s_menu_disk  },
@@ -332,10 +328,28 @@ static void draw_single_item(int16_t fi, uint8_t sel) {
     }
 }
 
+static void sync_selected_session(void) {
+    geos_session_t __far *sess = g_api->get_session();
+    if (s_sel_idx >= 0 && s_sel_idx < (int16_t)s_file_count &&
+        !(s_files[s_sel_idx].attr & OS_ATTR_DIRECTORY)) {
+        char full[96];
+        uint16_t i = 0;
+        build_full_path(s_files[s_sel_idx].name, full, sizeof(full));
+        while (i + 1 < sizeof(sess->selected_path) && full[i]) {
+            sess->selected_path[i] = full[i];
+            i++;
+        }
+        sess->selected_path[i] = '\0';
+    } else {
+        sess->selected_path[0] = '\0';
+    }
+}
+
 static void update_selection_fast(int16_t new_sel) {
     int16_t old_sel = s_sel_idx;
     if (new_sel == old_sel) return;
     s_sel_idx = new_sel;
+    sync_selected_session();
     if (old_sel >= 0) draw_single_item(old_sel, 0);
     if (new_sel >= 0) {
         draw_single_item(new_sel, 1);
@@ -456,6 +470,17 @@ static void draw_desktop_all(void) {
     g_api->flush();
 }
 
+static void geos_path(const char *sub, char *out, uint16_t cap) {
+    const geos_session_t __far *sess = g_api->get_session();
+    uint16_t i = 0;
+    while (i + 1 < cap && sess->geos_root[i]) { out[i] = sess->geos_root[i]; i++; }
+    out[i] = '\0';
+    if (sub && sub[0]) {
+        if (sub[0] != '/') s_cat(out, "/");
+        s_cat(out, sub);
+    }
+}
+
 static int launch_geo(const char *path, const char *args) {
     save_session();
     g_api->exec_geo(path, args);
@@ -499,18 +524,22 @@ static int open_selected(void) {
 
     build_full_path(e->name, full, sizeof(full));
 
-    if (ends_with_ci(e->name, ".GEO")) {
+    if (ends_with_ci(e->name, ".GEO") || ends_with_ci(e->name, ".DA")) {
         return launch_geo(full, "");
     } else if (ends_with_ci(e->name, ".VLR")) {
         if (g_api->vlir_read_header(full, (vlir_header_t __far *)&s_vlir_hdr) == 0) {
+            char app[80];
             if (s_vlir_hdr.file_type == VLIR_TYPE_PAINT) {
-                return launch_geo("/GEOS/APPS/GEOPAINT.GEO", full);
+                geos_path("APPS/GEOPAINT.GEO", app, sizeof(app));
+                return launch_geo(app, full);
             }
             if (s_vlir_hdr.file_type == VLIR_TYPE_WRITE) {
-                return launch_geo("/GEOS/APPS/GEOWRITE.GEO", full);
+                geos_path("APPS/GEOWRITE.GEO", app, sizeof(app));
+                return launch_geo(app, full);
             }
             if (s_vlir_hdr.file_type == VLIR_TYPE_CALC) {
-                return launch_geo("/GEOS/APPS/GEOCALC.GEO", full);
+                geos_path("APPS/GEOCALC.GEO", app, sizeof(app));
+                return launch_geo(app, full);
             }
         }
         g_api->da_notepad(full);
@@ -574,9 +603,9 @@ static int dispatch_command(uint16_t cmd) {
                          "640x200 1-bit | VLIR | Scrap | EMS/XMS Swap");
         break;
     case CMD_APP_PAINT:
-        return launch_geo("/GEOS/APPS/GEOPAINT.GEO", "");
+        { char app[80]; geos_path("APPS/GEOPAINT.GEO", app, sizeof(app)); return launch_geo(app, ""); }
     case CMD_APP_WRITE:
-        return launch_geo("/GEOS/APPS/GEOWRITE.GEO", "");
+        { char app[80]; geos_path("APPS/GEOWRITE.GEO", app, sizeof(app)); return launch_geo(app, ""); }
     case CMD_DA_NOTEPAD:
         g_api->da_notepad(0);
         load_directory(1);

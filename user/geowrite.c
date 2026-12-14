@@ -83,15 +83,26 @@ static uint8_t s_fnt_title[2848];     /* TITLE (2,771 B) */
 static uint8_t s_fnt_loaded[FONT_COUNT];
 
 static const char *s_fnt_paths[FONT_COUNT] = {
-    "/GEOS/FONTS/BSW.FNT",
-    "/GEOS/FONTS/ROMA.FNT",
-    "/GEOS/FONTS/MONO.FNT",
-    "/GEOS/FONTS/TITLE.FNT"
+    "FONTS/BSW.FNT",
+    "FONTS/ROMA.FNT",
+    "FONTS/MONO.FNT",
+    "FONTS/TITLE.FNT"
 };
 
 static const char *s_fnt_names[FONT_COUNT] = {
     "BSW", "Roma", "Mono", "Title"
 };
+
+static void geos_path(const char *sub, char *out, uint16_t cap) {
+    const geos_session_t __far *sess = g_api->get_session();
+    uint16_t i = 0;
+    while (i + 1 < cap && sess->geos_root[i]) { out[i] = sess->geos_root[i]; i++; }
+    out[i] = '\0';
+    if (sub && sub[0]) {
+        if (sub[0] != '/') s_cat(out, "/");
+        s_cat(out, sub);
+    }
+}
 
 static const gfnt_hdr_t *get_font_hdr(uint8_t fid) {
     if (fid >= FONT_COUNT) fid = FONT_BSW;
@@ -102,11 +113,15 @@ static const gfnt_hdr_t *get_font_hdr(uint8_t fid) {
 
 static void load_all_fonts(void) {
     uint8_t i;
+    char fp[80];
     for (i = 0; i < FONT_COUNT; i++) {
         uint8_t *dst = (i == FONT_TITLE) ? s_fnt_title : s_fnt_small[i];
         uint16_t cap = (i == FONT_TITLE) ? sizeof(s_fnt_title) : sizeof(s_fnt_small[0]);
-        uint16_t rd = os_file_read(s_fnt_paths[i], (void __far *)dst, cap);
-        const gfnt_hdr_t *h = (const gfnt_hdr_t *)dst;
+        uint16_t rd;
+        const gfnt_hdr_t *h;
+        geos_path(s_fnt_paths[i], fp, sizeof(fp));
+        rd = os_file_read(fp, (void __far *)dst, cap);
+        h = (const gfnt_hdr_t *)dst;
         if (rd >= sizeof(gfnt_hdr_t) &&
             h->magic[0] == 'G' && h->magic[1] == 'F' &&
             h->magic[2] == 'N' && h->magic[3] == 'T') {
@@ -326,10 +341,6 @@ static uint8_t  s_io_buf[GW_MAX_CHARS * 2 + 4];
 static const geos_fmenu_item_t s_m_app[] = {
     { "About geoWrite", CMD_ABOUT,      1 },
     { 0,                0,              0 },
-    { "Note Pad",       CMD_DA_NOTEPAD, 1 },
-    { "Calculator",     CMD_DA_CALC,    1 },
-    { "System Info",    CMD_DA_SYSINFO, 1 },
-    { 0,                0,              0 },
     { "Quit to deskTop",CMD_QUIT,       1 }
 };
 
@@ -391,7 +402,7 @@ static const geos_fmenu_item_t s_m_style[] = {
 
 #define MENU_COUNT 7
 static geos_fmenu_t s_menus[MENU_COUNT] = {
-    { "geos",    0, 0, 7, s_m_app   },
+    { "geos",    0, 0, 3, s_m_app   },
     { "file",    0, 0, 7, s_m_file  },
     { "edit",    0, 0, 7, s_m_edit  },
     { "options", 0, 0, 5, s_m_opt   },
@@ -937,7 +948,8 @@ static int dispatch_cmd(uint16_t cmd) {
     case CMD_FILE_OPEN:
         {
             char p[80];
-            s_ncpy(p, s_doc_path[0] ? s_doc_path : "SYS:/GEOS/DOC.VLR", sizeof(p));
+            if (s_doc_path[0]) s_ncpy(p, s_doc_path, sizeof(p));
+            else geos_path("DOC.VLR", p, sizeof(p));
             if (g_api->dlg_input("Open Document", "VLIR (.VLR) path:", p, sizeof(p)) && p[0]) {
                 s_ncpy(s_doc_path, p, sizeof(s_doc_path));
                 s_page = 0; s_dirty = 0; s_scroll_y = 0;
@@ -948,7 +960,7 @@ static int dispatch_cmd(uint16_t cmd) {
         break;
     case CMD_FILE_SAVE:
         if (!s_doc_path[0]) {
-            s_cpy(s_doc_path, "SYS:/GEOS/DOC.VLR");
+            geos_path("DOC.VLR", s_doc_path, sizeof(s_doc_path));
             if (!g_api->dlg_input("Save Document", "Save as (.VLR):", s_doc_path, sizeof(s_doc_path))) {
                 s_doc_path[0] = '\0';
                 break;
@@ -963,7 +975,8 @@ static int dispatch_cmd(uint16_t cmd) {
     case CMD_FILE_SAVEAS:
         {
             char p[80];
-            s_ncpy(p, s_doc_path[0] ? s_doc_path : "SYS:/GEOS/DOC.VLR", sizeof(p));
+            if (s_doc_path[0]) s_ncpy(p, s_doc_path, sizeof(p));
+            else geos_path("DOC.VLR", p, sizeof(p));
             if (g_api->dlg_input("Save As", "VLIR (.VLR) path:", p, sizeof(p)) && p[0]) {
                 s_ncpy(s_doc_path, p, sizeof(s_doc_path));
                 if (save_page_to_vlir(s_doc_path, s_page) == 0) {
@@ -975,7 +988,7 @@ static int dispatch_cmd(uint16_t cmd) {
         break;
     case CMD_FILE_EXPTXT:
         {
-            char p[80]; s_cpy(p, "SYS:/GEOS/DOC.TXT");
+            char p[80]; geos_path("DOC.TXT", p, sizeof(p));
             if (g_api->dlg_input("Export Plain Text", "Output .TXT path:", p, sizeof(p)) && p[0]) {
                 if (os_file_write(p, (const void __far *)s_text, s_len_doc) == s_len_doc)
                     g_api->dlg_alert("Exported", "Wrote plain text file:", p);
@@ -985,7 +998,7 @@ static int dispatch_cmd(uint16_t cmd) {
         break;
     case CMD_FILE_IMPTXT:
         {
-            char p[80]; s_cpy(p, "SYS:/GEOS/DOC.TXT");
+            char p[80]; geos_path("DOC.TXT", p, sizeof(p));
             if (g_api->dlg_input("Import Plain Text", "Input .TXT path:", p, sizeof(p)) && p[0]) {
                 uint16_t rd = os_file_read(p, (void __far *)s_text, GW_MAX_CHARS - 1);
                 uint16_t i;
@@ -1156,12 +1169,12 @@ void app_main(void) {
     g_api->cursor_show();
 
     if (self_test) {
-        static const char *tp = "SYS:/GEOS/WTEST.VLR";
+        char tp[80];
         uint8_t f;
         for (f = 0; f < FONT_COUNT; f++) {
             if (!s_fnt_loaded[f]) { g_api->app_exit(1); }
         }
-        os_mkdir("SYS:/GEOS");
+        geos_path("WTEST.VLR", tp, sizeof(tp));
         gw_insert_char('H', FONT_TITLE | STYLE_BOLD);
         gw_insert_char('i', FONT_ROMA | STYLE_ITALIC);
         gw_insert_char('!', FONT_MONO | STYLE_UNDER);

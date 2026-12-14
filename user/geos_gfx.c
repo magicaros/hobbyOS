@@ -1086,33 +1086,79 @@ void geos_cursor_move(int16_t nx, int16_t ny) {
 }
 
 void geos_input_poll(uint16_t *out_key, uint8_t *out_click, uint8_t *out_rclick) {
+    static uint32_t s_emu_tick = 0;
+    static uint8_t  s_emu_prev_dir = 0;
     uint16_t key = 0;
     uint8_t click = 0;
     uint8_t rclick = 0;
+    uint8_t btns = 0;
 
     g_input.prev_buttons = g_input.buttons;
 
     if (g_input.has_hw_mouse) {
         uint16_t mx = 0, my = 0;
-        uint16_t btns = os_mouse_get_pos(&mx, &my);
-        g_input.buttons = (uint8_t)(btns & 0x03);
+        btns = (uint8_t)(os_mouse_get_pos(&mx, &my) & 0x03);
         if ((int16_t)mx != g_input.x || (int16_t)my != g_input.y) {
             geos_cursor_move((int16_t)mx, (int16_t)my);
-        }
-        if ((g_input.buttons & 1) && !(g_input.prev_buttons & 1)) {
-            click = 1;
-        }
-        if ((g_input.buttons & 2) && !(g_input.prev_buttons & 2)) {
-            rclick = 1;
         }
     }
 
     if (os_kbhit()) {
         uint16_t raw = os_getc();
         uint8_t ascii = (uint8_t)(raw & 0xFF);
-        /* Normalize ASCII keys (Enter/Esc/BS/Tab/printable) to 0x00XX;
-         * keep extended keys (Arrows/F1..F10/PgUp/PgDn/Del) as 0xSS00. */
-        key = ascii ? (uint16_t)ascii : raw;
+        /* Alt+M toggles keyboard mouse emulation on all keymaps (US/FR/BE), zero Enter collision */
+        if (os_keyb_state(0x38) && (ascii == 'm' || ascii == 'M')) {
+            g_input.emu_mouse ^= 1;
+            s_emu_prev_dir = 0;
+            key = 0;
+        } else {
+            /* Normalize ASCII keys (Enter/Esc/BS/Tab/printable) to 0x00XX;
+             * keep extended keys (Arrows/F1..F10/PgUp/PgDn/Del) as 0xSS00. */
+            key = ascii ? (uint16_t)ascii : raw;
+        }
+    }
+
+    if (g_input.emu_mouse) {
+        /* Live IRQ1 key-state polling: smooth 8-direction diagonals + simultaneous PgUp/PgDn drag! */
+        uint8_t dir = 0;
+        if (os_keyb_state(0x49)) btns |= 1; /* PgUp = Left mouse button */
+        if (os_keyb_state(0x51)) btns |= 2; /* PgDn = Right mouse button */
+
+        if (os_keyb_state(0x4B)) dir |= 1;  /* Left */
+        if (os_keyb_state(0x4D)) dir |= 2;  /* Right */
+        if (os_keyb_state(0x48)) dir |= 4;  /* Up */
+        if (os_keyb_state(0x50)) dir |= 8;  /* Down */
+
+        if (dir) {
+            uint32_t now = geos_get_ticks();
+            if (dir != s_emu_prev_dir || now != s_emu_tick) {
+                uint8_t fine = (os_keyb_state(0x2A) || os_keyb_state(0x36)) ? 1 : 0;
+                int16_t dx = fine ? 1 : 4;
+                int16_t dy = fine ? 1 : 2;
+                int16_t nx = g_input.x, ny = g_input.y;
+                if (dir & 1) nx -= dx;
+                if (dir & 2) nx += dx;
+                if (dir & 4) ny -= dy;
+                if (dir & 8) ny += dy;
+                geos_cursor_move(nx, ny);
+                s_emu_tick = now;
+            }
+        }
+        s_emu_prev_dir = dir;
+
+        /* Drain emulated arrow / PgUp / PgDn keys so keyboard buffer never overflows */
+        if (key == KEY_UP || key == KEY_DOWN || key == KEY_LEFT || key == KEY_RIGHT ||
+            key == KEY_PGUP || key == KEY_PGDN) {
+            key = 0;
+        }
+    }
+
+    g_input.buttons = btns;
+    if ((g_input.buttons & 1) && !(g_input.prev_buttons & 1)) {
+        click = 1;
+    }
+    if ((g_input.buttons & 2) && !(g_input.prev_buttons & 2)) {
+        rclick = 1;
     }
 
     if (out_key)    *out_key = key;

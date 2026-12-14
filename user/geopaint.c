@@ -240,12 +240,23 @@ static uint8_t s_fnt_title[2848];
 static uint8_t s_fnt_loaded[FONT_COUNT];
 
 static const char *s_fnt_paths[FONT_COUNT] = {
-    "/GEOS/FONTS/BSW.FNT",
-    "/GEOS/FONTS/ROMA.FNT",
-    "/GEOS/FONTS/MONO.FNT",
-    "/GEOS/FONTS/TITLE.FNT"
+    "FONTS/BSW.FNT",
+    "FONTS/ROMA.FNT",
+    "FONTS/MONO.FNT",
+    "FONTS/TITLE.FNT"
 };
 static const char *s_fnt_names[FONT_COUNT] = { "BSW", "Roma", "Mono", "Title" };
+
+static void geos_path(const char *sub, char *out, uint16_t cap) {
+    const geos_session_t __far *sess = g_api->get_session();
+    uint16_t i = 0;
+    while (i + 1 < cap && sess->geos_root[i]) { out[i] = sess->geos_root[i]; i++; }
+    out[i] = '\0';
+    if (sub && sub[0]) {
+        if (sub[0] != '/') s_cat(out, "/");
+        s_cat(out, sub);
+    }
+}
 
 static uint8_t *get_font_buf(uint8_t idx) {
     if (idx >= FONT_COUNT) idx = 0;
@@ -254,10 +265,13 @@ static uint8_t *get_font_buf(uint8_t idx) {
 
 static void load_all_fonts(void) {
     uint8_t i;
+    char fp[80];
     for (i = 0; i < FONT_COUNT; i++) {
         uint8_t *buf = get_font_buf(i);
         uint16_t cap = (i == FONT_TITLE) ? sizeof(s_fnt_title) : sizeof(s_fnt_small[0]);
-        int n = os_file_read(s_fnt_paths[i], buf, cap);
+        int n;
+        geos_path(s_fnt_paths[i], fp, sizeof(fp));
+        n = os_file_read(fp, buf, cap);
         if (n > (int)sizeof(gfnt_hdr_t) &&
             buf[0] == 'G' && buf[1] == 'F' && buf[2] == 'N' && buf[3] == 'T') {
             s_fnt_loaded[i] = 1;
@@ -436,10 +450,6 @@ static int16_t draw_styled_text(int16_t x, int16_t y, const char *s,
 static const geos_fmenu_item_t s_m_app[] = {
     { "About geoPaint", CMD_ABOUT,      1 },
     { 0,                0,              0 },
-    { "Note Pad",       CMD_DA_NOTEPAD, 1 },
-    { "Calculator",     CMD_DA_CALC,    1 },
-    { "System Info",    CMD_DA_SYSINFO, 1 },
-    { 0,                0,              0 },
     { "Quit to deskTop",CMD_QUIT,       1 }
 };
 
@@ -478,7 +488,7 @@ static const geos_fmenu_item_t s_m_fonts[] = {
 
 #define MENU_COUNT 5
 static geos_fmenu_t s_menus[MENU_COUNT] = {
-    { "geos",    0, 0, 7, s_m_app   },
+    { "geos",    0, 0, 3, s_m_app   },
     { "file",    0, 0, 4, s_m_file  },
     { "edit",    0, 0, 8, s_m_edit  },
     { "options", 0, 0, 5, s_m_opt   },
@@ -1149,7 +1159,8 @@ static int dispatch_cmd(uint16_t cmd) {
     case CMD_FILE_OPEN:
         {
             char p[80];
-            s_ncpy(p, s_file_path[0] ? s_file_path : "SYS:/GEOS/ART.VLR", sizeof(p));
+            if (s_file_path[0]) s_ncpy(p, s_file_path, sizeof(p));
+            else geos_path("ART.VLR", p, sizeof(p));
             if (g_api->dlg_input("Open Painting", "VLIR (.VLR) path:", p, sizeof(p)) && p[0]) {
                 s_ncpy(s_file_path, p, sizeof(s_file_path));
                 load_vlir_painting(s_file_path);
@@ -1159,7 +1170,7 @@ static int dispatch_cmd(uint16_t cmd) {
         break;
     case CMD_FILE_SAVE:
         if (!s_file_path[0]) {
-            s_cpy(s_file_path, "SYS:/GEOS/ART.VLR");
+            geos_path("ART.VLR", s_file_path, sizeof(s_file_path));
             if (!g_api->dlg_input("Save Painting", "Save as (.VLR):", s_file_path, sizeof(s_file_path))) {
                 s_file_path[0] = '\0';
                 break;
@@ -1175,7 +1186,8 @@ static int dispatch_cmd(uint16_t cmd) {
     case CMD_FILE_SAVEAS:
         {
             char p[80];
-            s_ncpy(p, s_file_path[0] ? s_file_path : "SYS:/GEOS/ART.VLR", sizeof(p));
+            if (s_file_path[0]) s_ncpy(p, s_file_path, sizeof(p));
+            else geos_path("ART.VLR", p, sizeof(p));
             if (g_api->dlg_input("Save As", "VLIR (.VLR) path:", p, sizeof(p)) && p[0]) {
                 s_ncpy(s_file_path, p, sizeof(s_file_path));
                 if (save_vlir_painting(s_file_path) == 0) {
@@ -1230,9 +1242,9 @@ void app_main(void) {
     g_api->cursor_show();
 
     if (self_test) {
-        static const char *tp = "SYS:/GEOS/PTEST.VLR";
+        char tp[80];
         uint16_t pw = 0, ph = 0;
-        os_mkdir("SYS:/GEOS");
+        geos_path("PTEST.VLR", tp, sizeof(tp));
         fill_rect_gpat(CV_X + 20, CV_Y + 20, 40, 20, 2, 1);
         cv_draw_ellipse(CV_X + 100, CV_Y + 40, CV_X + 150, CV_Y + 90, 1);
         draw_styled_text(CV_X + 180, CV_Y + 50, "GEOPAINT", FONT_BSW, TXT_BOLD | TXT_OUTLINE, 1);

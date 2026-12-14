@@ -114,6 +114,14 @@ int vlir_write_record(const char *path, uint8_t rec_idx, const void __far *data,
 /* =========================================================================
  * Standardized Scrap Files (TEXT.SCRAP & PHOTO.SCRAP)
  * ========================================================================= */
+static char s_scrap_geos_root[40] = "SYS:/GEOS";
+
+void geos_scrap_set_root(const char *geos_root) {
+    if (geos_root && geos_root[0]) {
+        g_strncpy(s_scrap_geos_root, geos_root, sizeof(s_scrap_geos_root));
+    }
+}
+
 void geos_scrap_get_dir(char *out_dir, uint16_t max_len) {
     os_ramdisk_status_t rstat;
     g_memset(&rstat, 0, sizeof(rstat));
@@ -121,9 +129,12 @@ void geos_scrap_get_dir(char *out_dir, uint16_t max_len) {
         os_mkdir("RAM:/SCRAP");
         g_strncpy(out_dir, "RAM:/SCRAP", max_len);
     } else {
-        os_mkdir("SYS:/GEOS");
-        os_mkdir("SYS:/GEOS/SCRAP");
-        g_strncpy(out_dir, "SYS:/GEOS/SCRAP", max_len);
+        char sdir[56];
+        g_strncpy(sdir, s_scrap_geos_root, sizeof(sdir));
+        os_mkdir(sdir);
+        g_strcat(sdir, "/SCRAP");
+        os_mkdir(sdir);
+        g_strncpy(out_dir, sdir, max_len);
     }
 }
 

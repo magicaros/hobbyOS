@@ -44,6 +44,8 @@ typedef struct {
 /* Resident desktop session state preserved across app launches */
 typedef struct {
     char     cwd[80];
+    char     geos_root[40];     /* Dynamic GEOS root (e.g. "HD0A:/GEOS", "RAM:/GEOS") */
+    char     selected_path[96]; /* Currently selected file path on deskTop (for DAs) */
     uint16_t page;
     uint8_t  view_mode;
     uint8_t  drive_page;
@@ -152,6 +154,7 @@ typedef struct {
 #define TASK_YIELD_EXEC_GEO 3
 #define TASK_YIELD_EXEC_CLI 4
 #define TASK_YIELD_QUIT     5
+#define TASK_YIELD_EXEC_DA  6
 
 typedef struct {
     uint16_t cs;
