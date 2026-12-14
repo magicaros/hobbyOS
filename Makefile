@@ -10,7 +10,7 @@ CFLAGS := -0 -fpi87 -ms -s -os -zl -ecc -zq -Iinclude -Ibuild
 CFLAGS_MM := -0 -fpi87 -mm -s -os -zl -ecc -zq -zm -Iinclude -Ibuild
 
 KERNEL_OBJS := build/entry.obj build/console.obj build/gfx.obj build/kbd.obj build/mouse.obj build/sound.obj build/mem.obj build/ems.obj build/xms.obj build/fat16.obj build/syscall.obj build/main.obj
-USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/asm80.exe build/ar.exe build/ld.exe build/cc.exe build/debug.bin build/tetris.bin build/pacman.bin build/speed.bin build/lolc.bin build/geos.exe build/desktop.geo build/geopaint.geo build/geowrite.geo
+USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/asm80.exe build/ar.exe build/ld.exe build/cc.exe build/debug.bin build/tetris.bin build/pacman.bin build/speed.bin build/lolc.bin build/geos.exe build/desktop.geo build/geopaint.geo build/geowrite.geo build/geocalc.geo
 GEOS_FONTS  := build/bsw.fnt build/roma.fnt build/mono.fnt build/title.fnt
 KEYMAPS     := build/us.map build/fr.map build/be.map
 
@@ -100,6 +100,13 @@ build/geowrite.uobj_mm: user/geowrite.c include/hobbyos.h user/geos.h user/geos_
 
 build/geowrite.geo: build/crt0_geo.obj build/geowrite.uobj_mm
 	wlink format dos name $@ option start=_ustart file { build/crt0_geo.obj build/geowrite.uobj_mm }
+
+build/geocalc.uobj_mm: user/geocalc.c include/hobbyos.h user/geos.h user/geos_api.h
+	mkdir -p build
+	wcc $(CFLAGS_MM) $< -fo=$@
+
+build/geocalc.geo: build/crt0_geo.obj build/geocalc.uobj_mm
+	wlink format dos name $@ option start=_ustart file { build/crt0_geo.obj build/geocalc.uobj_mm }
 
 $(GEOS_FONTS): tools/gen_geos_fonts.py
 	python3 tools/gen_geos_fonts.py build
@@ -355,6 +362,7 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) $(GEOS_FONTS) bu
 		build/desktop.geo:/GEOS/DESKTOP.GEO \
 		build/geopaint.geo:/GEOS/APPS/GEOPAINT.GEO \
 		build/geowrite.geo:/GEOS/APPS/GEOWRITE.GEO \
+		build/geocalc.geo:/GEOS/APPS/GEOCALC.GEO \
 		build/bsw.fnt:/GEOS/FONTS/BSW.FNT \
 		build/roma.fnt:/GEOS/FONTS/ROMA.FNT \
 		build/mono.fnt:/GEOS/FONTS/MONO.FNT \

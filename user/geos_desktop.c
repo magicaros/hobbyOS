@@ -89,8 +89,6 @@ static void u32_str(uint32_t v, char *o) {
 static const geos_fmenu_item_t s_menu_os[] = {
     { "About GEOS...",  CMD_ABOUT,      1 },
     { 0,                0,              0 },
-    { "geoPaint",       CMD_APP_PAINT,  1 },
-    { "geoWrite",       CMD_APP_WRITE,  1 },
     { "Note Pad",       CMD_DA_NOTEPAD, 1 },
     { "Calculator",     CMD_DA_CALC,    1 },
     { "System Info",    CMD_DA_SYSINFO, 1 },
@@ -126,11 +124,11 @@ static const geos_fmenu_item_t s_menu_scrap[] = {
 };
 
 static geos_fmenu_t s_menus[5] = {
-    { "hobbyOS", 0, 0, 9, s_menu_os    },
-    { "File",    0, 0, 7, s_menu_file  },
-    { "View",    0, 0, 4, s_menu_view  },
-    { "Disk",    0, 0, 2, s_menu_disk  },
-    { "Scrap",   0, 0, 2, s_menu_scrap }
+    { "geos",  0, 0, 7, s_menu_os    },
+    { "file",  0, 0, 7, s_menu_file  },
+    { "view",  0, 0, 4, s_menu_view  },
+    { "disk",  0, 0, 2, s_menu_disk  },
+    { "scrap", 0, 0, 2, s_menu_scrap }
 };
 
 /* Layout constants (640x200) */
@@ -362,12 +360,34 @@ static void draw_dog_ear(int16_t x, int16_t y, int16_t sz) {
     g_api->vline(x + sz - 6, y + 2, 5, 0);
 }
 
+static void draw_desktop_menu_bar(void) {
+    uint8_t i;
+    int16_t y, menu_end;
+
+    g_api->menu_draw_bar(s_menus, 5, -1);
+
+    /* Dotted vertical dividers between menu items + crisp right edge */
+    for (i = 1; i < 5; i++) {
+        int16_t dx = s_menus[i].x - 1;
+        for (y = 2; y < GEOS_MENU_BAR_H - 2; y += 2) {
+            g_api->putpixel(dx, y, 0);
+        }
+    }
+    menu_end = s_menus[4].x + s_menus[4].w + 2;
+    g_api->vline(menu_end, 0, GEOS_MENU_BAR_H, 0);
+
+    /* Compact menu bar: fill remaining space up to [Tasks:N] with 50% gray */
+    if (menu_end + 1 < 570) {
+        g_api->rect_fill(menu_end + 1, 0, 570 - (menu_end + 1), GEOS_MENU_BAR_H, PAT_GRAY50);
+    }
+}
+
 static void draw_desktop_all(void) {
     uint16_t ipp = items_per_page(), start = s_page * ipp, tp = total_pages(), i;
     char hdr[64], n1[8], n2[8];
 
     g_api->rect_fill(0, GEOS_MENU_BAR_H, GEOS_W, GEOS_H - GEOS_MENU_BAR_H, PAT_GRAY50);
-    g_api->menu_draw_bar(s_menus, 5, -1);
+    draw_desktop_menu_bar();
 
     /* Main Notepad Window */
     g_api->rect_shadow(NP_X, NP_Y, NP_W, NP_H, PAT_WHITE);
@@ -488,6 +508,9 @@ static int open_selected(void) {
             }
             if (s_vlir_hdr.file_type == VLIR_TYPE_WRITE) {
                 return launch_geo("/GEOS/APPS/GEOWRITE.GEO", full);
+            }
+            if (s_vlir_hdr.file_type == VLIR_TYPE_CALC) {
+                return launch_geo("/GEOS/APPS/GEOCALC.GEO", full);
             }
         }
         g_api->da_notepad(full);
@@ -728,6 +751,8 @@ void app_main(void) {
                 for (i = 0; i < 5; i++) {
                     if (mx >= s_menus[i].x && mx < s_menus[i].x + s_menus[i].w) {
                         uint16_t cmd = g_api->menu_track(s_menus, 5, (int8_t)i);
+                        draw_desktop_menu_bar();
+                        g_api->flush();
                         if (cmd && dispatch_command(cmd)) goto exit_desktop;
                         break;
                     }
@@ -926,6 +951,8 @@ void app_main(void) {
                 if (dispatch_command(CMD_QUIT)) break;
             } else if (key == KEY_F10 || key == 'm' || key == 'M') {
                 uint16_t cmd = g_api->menu_track(s_menus, 5, 0);
+                draw_desktop_menu_bar();
+                g_api->flush();
                 if (cmd && dispatch_command(cmd)) break;
             } else if (key == KEY_F1) { dispatch_command(CMD_DA_NOTEPAD); }
             else if (key == KEY_F2)   { dispatch_command(CMD_DA_CALC); }

@@ -53,12 +53,19 @@ static int pt_in(int16_t px, int16_t py, int16_t x, int16_t y, int16_t w, int16_
 #define FONT_TITLE  3
 #define FONT_COUNT  4
 
-#define STYLE_BOLD   0x04
-#define STYLE_ITALIC 0x08
-#define STYLE_UNDER  0x10
-#define ALIGN_CENTER 0x20
+#define STYLE_BOLD    0x04
+#define STYLE_ITALIC  0x08
+#define STYLE_UNDER   0x10
+#define ALIGN_MASK    0x60
+#define ALIGN_SHIFT   5
+#define ALIGN_LEFT    0x00
+#define ALIGN_CENTER  0x20
+#define ALIGN_RIGHT   0x40
+#define ALIGN_FULL    0x60
+#define STYLE_OUTLINE 0x80
 
-#define ATTR_FONT(a) ((uint8_t)((a) & 0x03))
+#define ATTR_FONT(a)  ((uint8_t)((a) & 0x03))
+#define ATTR_ALIGN(a) ((uint8_t)((a) & ALIGN_MASK))
 
 #pragma pack(push, 1)
 typedef struct {
@@ -116,7 +123,8 @@ static int16_t fnt_char_w(uint8_t attr, char c) {
     if (c < 32 || c > 126) c = '?';
     if (!h) w = g_api->char_width(c);
     else    w = (int16_t)h->widths[(uint8_t)(c - 32)];
-    if (attr & STYLE_BOLD) w += 1;
+    if (attr & STYLE_BOLD)    w += 1;
+    if (attr & STYLE_OUTLINE) w += 2;
     return w;
 }
 
@@ -154,7 +162,7 @@ static void fnt_draw_glyph(int16_t x, int16_t y, uint8_t attr, char c, uint8_t i
         int16_t shear = ((attr & STYLE_ITALIC) && r < (fh >> 1)) ? 1 : 0;
         uint16_t row_off;
 
-        if (py < 0 || py >= GEOS_H) continue;
+        if (py < 33 || py >= GEOS_H) continue;
         if (h->row_bytes == 1) {
             row_bits = (uint16_t)gdata[r] << 8;
         } else {
@@ -167,11 +175,56 @@ static void fnt_draw_glyph(int16_t x, int16_t y, uint8_t attr, char c, uint8_t i
         for (col = 0; col < 16; col++) {
             if (row_bits & (0x8000U >> col)) {
                 int16_t px = x + col + shear;
-                if (px >= 0 && px < GEOS_W) {
+                if (attr & STYLE_OUTLINE) {
+                    int16_t dx, dy;
+                    for (dy = -1; dy <= 1; dy++) {
+                        int16_t opy = py + dy;
+                        if (opy < 0 || opy >= GEOS_H) continue;
+                        {
+                            uint16_t orow = (uint16_t)(((uint16_t)opy << 6) + ((uint16_t)opy << 4));
+                            for (dx = -1; dx <= 1; dx++) {
+                                int16_t opx = px + dx;
+                                if ((dx == 0 && dy == 0) || opx < 0 || opx >= GEOS_W) continue;
+                                {
+                                    uint16_t off = (uint16_t)(orow + ((uint16_t)opx >> 3));
+                                    uint8_t mask = (uint8_t)(0x80 >> (opx & 7));
+                                    if (invert) fb[off] |= mask;
+                                    else        fb[off] &= (uint8_t)~mask;
+                                }
+                            }
+                        }
+                    }
+                } else if (px >= 0 && px < GEOS_W) {
                     uint16_t off = (uint16_t)(row_off + ((uint16_t)px >> 3));
                     uint8_t mask = (uint8_t)(0x80 >> (px & 7));
                     if (invert) fb[off] |= mask;
                     else        fb[off] &= (uint8_t)~mask;
+                }
+            }
+        }
+    }
+    if (attr & STYLE_OUTLINE) {
+        /* Hollow out glyph interior */
+        for (r = 0; r < (int16_t)h->height; r++) {
+            int16_t py = y + r;
+            uint16_t row_bits;
+            int16_t shear = ((attr & STYLE_ITALIC) && r < (fh >> 1)) ? 1 : 0;
+            uint16_t row_off;
+            if (py < 33 || py >= GEOS_H) continue;
+            row_bits = (h->row_bytes == 1)
+                ? ((uint16_t)gdata[r] << 8)
+                : (((uint16_t)gdata[r * 2] << 8) | (uint16_t)gdata[r * 2 + 1]);
+            if (!row_bits) continue;
+            row_off = (uint16_t)(((uint16_t)py << 6) + ((uint16_t)py << 4));
+            for (col = 0; col < 16; col++) {
+                if (row_bits & (0x8000U >> col)) {
+                    int16_t px = x + col + shear;
+                    if (px >= 0 && px < GEOS_W) {
+                        uint16_t off = (uint16_t)(row_off + ((uint16_t)px >> 3));
+                        uint8_t mask = (uint8_t)(0x80 >> (px & 7));
+                        if (invert) fb[off] &= (uint8_t)~mask;
+                        else        fb[off] |= mask;
+                    }
                 }
             }
         }
@@ -190,15 +243,17 @@ static void fnt_draw_glyph(int16_t x, int16_t y, uint8_t attr, char c, uint8_t i
 #define GW_MAX_PAGES    16
 #define GW_PHOTO_MAX    2600
 
-#define PG_X            14
-#define PG_Y            34
-#define PG_W            612
-#define PG_H            160
+#define PG_X            0
+#define PG_Y            33
+#define PG_W            640
+#define PG_H            167
 #define PG_DOG_SZ       18
-#define TXT_X           24
-#define TXT_Y           40
-#define TXT_W           592
-#define TXT_H           144
+#define TXT_X           10
+#define TXT_Y           38
+#define TXT_W           620
+#define TXT_H           154
+#define A4_LOGICAL_H    380
+#define A4_MAX_SCROLL   (A4_LOGICAL_H - TXT_H)
 
 static char     s_text[GW_MAX_CHARS];
 static uint8_t  s_attr[GW_MAX_CHARS];
@@ -206,9 +261,12 @@ static uint16_t s_len_doc = 0;
 static uint16_t s_cur = 0;
 static uint16_t s_anchor = 0;
 static uint8_t  s_cur_attr = FONT_BSW;
+static uint8_t  s_line_space = 0; /* 0 = 1x, 1 = 1.5x, 2 = 2x */
+static int16_t  s_scroll_y = 0;   /* A4 vertical scroll offset (0..A4_MAX_SCROLL) */
 static uint8_t  s_page = 0;
 static uint8_t  s_dirty = 0;
 static char     s_doc_path[80];
+static int16_t  s_pgbox_x = 290;
 
 /* Inline PHOTO.SCR graphic embedded on current page */
 static uint16_t s_photo_w = 0;
@@ -240,6 +298,16 @@ static uint8_t  s_io_buf[GW_MAX_CHARS * 2 + 4];
 #define CMD_EDIT_CPHOTO 305
 #define CMD_EDIT_SELALL 306
 
+#define CMD_OPT_WCOUNT  451
+#define CMD_OPT_SP1     452
+#define CMD_OPT_SP15    453
+#define CMD_OPT_SP2     454
+
+#define CMD_PG_NEXT     461
+#define CMD_PG_PREV     462
+#define CMD_PG_GOTO     463
+#define CMD_PG_CLEAR    464
+
 #define CMD_FNT_BSW     401
 #define CMD_FNT_ROMA    402
 #define CMD_FNT_MONO    403
@@ -249,8 +317,11 @@ static uint8_t  s_io_buf[GW_MAX_CHARS * 2 + 4];
 #define CMD_STY_BOLD    502
 #define CMD_STY_ITALIC  503
 #define CMD_STY_UNDER   504
-#define CMD_ALN_LEFT    505
-#define CMD_ALN_CENTER  506
+#define CMD_STY_OUTLINE 505
+#define CMD_ALN_LEFT    506
+#define CMD_ALN_CENTER  507
+#define CMD_ALN_RIGHT   508
+#define CMD_ALN_FULL    509
 
 static const geos_fmenu_item_t s_m_app[] = {
     { "About geoWrite", CMD_ABOUT,      1 },
@@ -282,29 +353,51 @@ static const geos_fmenu_item_t s_m_edit[] = {
     { "Clear Photo",     CMD_EDIT_CPHOTO, 1 }
 };
 
+static const geos_fmenu_item_t s_m_opt[] = {
+    { "Word Count...",     CMD_OPT_WCOUNT, 1 },
+    { 0,                   0,              0 },
+    { "Line Spacing: 1",   CMD_OPT_SP1,    1 },
+    { "Line Spacing: 1.5", CMD_OPT_SP15,   1 },
+    { "Line Spacing: 2",   CMD_OPT_SP2,    1 }
+};
+
+static const geos_fmenu_item_t s_m_page[] = {
+    { "Next Page (PgDn)",  CMD_PG_NEXT,    1 },
+    { "Prev Page (PgUp)",  CMD_PG_PREV,    1 },
+    { "Goto Page...",      CMD_PG_GOTO,    1 },
+    { 0,                   0,              0 },
+    { "Clear Page",        CMD_PG_CLEAR,   1 }
+};
+
 static const geos_fmenu_item_t s_m_font[] = {
-    { "BSW   (9pt Sans)",  CMD_FNT_BSW,   1 },
-    { "Roma  (9pt Serif)", CMD_FNT_ROMA,  1 },
-    { "Mono  (9pt Fixed)", CMD_FNT_MONO,  1 },
-    { "Title (14pt Bold)", CMD_FNT_TITLE, 1 }
+    { "BSW   (9pt Sans)",  CMD_FNT_BSW,    1 },
+    { "Roma  (9pt Serif)", CMD_FNT_ROMA,   1 },
+    { "Mono  (9pt Fixed)", CMD_FNT_MONO,   1 },
+    { "Title (14pt Bold)", CMD_FNT_TITLE,  1 }
 };
 
 static const geos_fmenu_item_t s_m_style[] = {
-    { "Plain",          CMD_STY_PLAIN,  1 },
-    { "Bold",           CMD_STY_BOLD,   1 },
-    { "Italic",         CMD_STY_ITALIC, 1 },
-    { "Underline",      CMD_STY_UNDER,  1 },
-    { 0,                0,              0 },
-    { "Align Left",     CMD_ALN_LEFT,   1 },
-    { "Align Center",   CMD_ALN_CENTER, 1 }
+    { "Plain Text",     CMD_STY_PLAIN,   1 },
+    { "Bold  (Ctrl+B)", CMD_STY_BOLD,    1 },
+    { "Italic",         CMD_STY_ITALIC,  1 },
+    { "Underline",      CMD_STY_UNDER,   1 },
+    { "Outline",        CMD_STY_OUTLINE, 1 },
+    { 0,                0,               0 },
+    { "Align Left",     CMD_ALN_LEFT,    1 },
+    { "Align Center",   CMD_ALN_CENTER,  1 },
+    { "Align Right",    CMD_ALN_RIGHT,   1 },
+    { "Align Full",     CMD_ALN_FULL,    1 }
 };
 
-static geos_fmenu_t s_menus[5] = {
-    { "geoWrite", 0, 0, 7, s_m_app   },
-    { "File",     0, 0, 7, s_m_file  },
-    { "Edit",     0, 0, 7, s_m_edit  },
-    { "Font",     0, 0, 4, s_m_font  },
-    { "Style",    0, 0, 7, s_m_style }
+#define MENU_COUNT 7
+static geos_fmenu_t s_menus[MENU_COUNT] = {
+    { "geos",    0, 0, 7, s_m_app   },
+    { "file",    0, 0, 7, s_m_file  },
+    { "edit",    0, 0, 7, s_m_edit  },
+    { "options", 0, 0, 5, s_m_opt   },
+    { "page",    0, 0, 5, s_m_page  },
+    { "font",    0, 0, 4, s_m_font  },
+    { "style",   0, 0,10, s_m_style }
 };
 
 /* =========================================================================
@@ -433,7 +526,7 @@ static void gw_apply_font(uint8_t fid) {
 
 static void gw_toggle_style(uint8_t bit) {
     if (bit == 0) {
-        s_cur_attr &= (uint8_t)~(STYLE_BOLD | STYLE_ITALIC | STYLE_UNDER);
+        s_cur_attr &= (uint8_t)~(STYLE_BOLD | STYLE_ITALIC | STYLE_UNDER | STYLE_OUTLINE);
     } else {
         s_cur_attr ^= bit;
     }
@@ -442,26 +535,30 @@ static void gw_toggle_style(uint8_t bit) {
         uint16_t s1 = (s_cur > s_anchor) ? s_cur : s_anchor;
         uint16_t i;
         for (i = s0; i < s1; i++) {
-            if (bit == 0) s_attr[i] &= (uint8_t)~(STYLE_BOLD | STYLE_ITALIC | STYLE_UNDER);
+            if (bit == 0) s_attr[i] &= (uint8_t)~(STYLE_BOLD | STYLE_ITALIC | STYLE_UNDER | STYLE_OUTLINE);
             else          s_attr[i] = (uint8_t)((s_attr[i] & ~bit) | (s_cur_attr & bit));
         }
         s_dirty = 1;
     }
 }
 
-static void gw_set_align(uint8_t center) {
-    if (center) s_cur_attr |= ALIGN_CENTER;
-    else        s_cur_attr &= (uint8_t)~ALIGN_CENTER;
+static void gw_set_align(uint8_t align_bits) {
+    uint16_t s0, s1, i;
+    s_cur_attr = (uint8_t)((s_cur_attr & ~ALIGN_MASK) | (align_bits & ALIGN_MASK));
     if (s_cur != s_anchor) {
-        uint16_t s0 = (s_cur < s_anchor) ? s_cur : s_anchor;
-        uint16_t s1 = (s_cur > s_anchor) ? s_cur : s_anchor;
-        uint16_t i;
-        for (i = s0; i < s1; i++) {
-            if (center) s_attr[i] |= ALIGN_CENTER;
-            else        s_attr[i] &= (uint8_t)~ALIGN_CENTER;
-        }
-        s_dirty = 1;
+        s0 = (s_cur < s_anchor) ? s_cur : s_anchor;
+        s1 = (s_cur > s_anchor) ? s_cur : s_anchor;
+    } else {
+        /* Apply to current paragraph */
+        s0 = s_cur;
+        while (s0 > 0 && s_text[s0 - 1] != '\n') s0--;
+        s1 = s_cur;
+        while (s1 < s_len_doc && s_text[s1] != '\n') s1++;
     }
+    for (i = s0; i < s1; i++) {
+        s_attr[i] = (uint8_t)((s_attr[i] & ~ALIGN_MASK) | (align_bits & ALIGN_MASK));
+    }
+    if (s1 > s0) s_dirty = 1;
 }
 
 /* =========================================================================
@@ -500,15 +597,74 @@ static uint16_t measure_line(uint16_t start, int16_t *out_w, int16_t *out_h) {
     return i;
 }
 
+static int16_t line_step_h(int16_t lh) {
+    if (s_line_space == 1) return (int16_t)(lh + (lh >> 1) + 2);
+    if (s_line_space == 2) return (int16_t)((lh << 1) + 2);
+    return (int16_t)(lh + 2);
+}
+
+static int16_t line_start_x(uint8_t aln, int16_t lw) {
+    if (aln == ALIGN_CENTER) return (int16_t)(TXT_X + ((TXT_W - lw) >> 1));
+    if (aln == ALIGN_RIGHT)  return (int16_t)(TXT_X + (TXT_W - lw));
+    return TXT_X;
+}
+
+static void draw_page_viewport_box(void);
+
+static void gw_clamp_scroll(void) {
+    if (s_scroll_y < 0) s_scroll_y = 0;
+    if (s_scroll_y > A4_MAX_SCROLL) s_scroll_y = A4_MAX_SCROLL;
+}
+
+static void gw_ensure_caret_visible(void) {
+    int16_t ly = 0;
+    uint16_t idx = 0;
+    int16_t target_y = 0, target_h = fnt_height(s_cur_attr);
+    int16_t old_scroll = s_scroll_y;
+
+    while (idx < s_len_doc) {
+        int16_t lw, lh, step;
+        uint16_t end = measure_line(idx, &lw, &lh);
+        step = line_step_h(lh);
+        if (s_cur >= idx && s_cur < end) {
+            target_y = ly;
+            target_h = lh;
+            break;
+        }
+        ly += step;
+        idx = end;
+        if (end == s_len_doc && s_cur == s_len_doc) {
+            if (s_len_doc > 0 && s_text[s_len_doc - 1] == '\n') {
+                target_y = ly;
+                target_h = fnt_height(s_cur_attr);
+            } else {
+                target_y = ly - step;
+                target_h = lh;
+            }
+            break;
+        }
+    }
+
+    if (target_y < s_scroll_y) s_scroll_y = target_y;
+    else if (target_y + target_h > s_scroll_y + TXT_H - 4) {
+        s_scroll_y = target_y + target_h - (TXT_H - 4);
+    }
+    gw_clamp_scroll();
+    if (s_scroll_y != old_scroll) {
+        draw_page_viewport_box();
+    }
+}
+
 static uint16_t gw_hit_char(int16_t mx, int16_t my) {
-    int16_t cy = TXT_Y;
+    int16_t cy = TXT_Y - s_scroll_y;
     uint16_t idx = 0;
     while (idx < s_len_doc && cy < TXT_Y + TXT_H) {
-        int16_t lw, lh, cx;
+        int16_t lw, lh, cx, step;
         uint16_t end = measure_line(idx, &lw, &lh);
-        uint8_t centered = (idx < s_len_doc && (s_attr[idx] & ALIGN_CENTER)) ? 1 : 0;
-        cx = centered ? (TXT_X + (TXT_W - lw) / 2) : TXT_X;
-        if (my < cy + lh + 2) {
+        uint8_t aln = (idx < s_len_doc) ? ATTR_ALIGN(s_attr[idx]) : ALIGN_LEFT;
+        step = line_step_h(lh);
+        cx = line_start_x(aln, lw);
+        if (my < cy + step) {
             uint16_t i;
             for (i = idx; i < end; i++) {
                 if (s_text[i] == '\n') return i;
@@ -520,29 +676,45 @@ static uint16_t gw_hit_char(int16_t mx, int16_t my) {
             }
             return (end > idx && s_text[end - 1] == '\n') ? (end - 1) : end;
         }
-        cy += lh + 2;
+        cy += step;
         idx = end;
     }
     return s_len_doc;
 }
 
 static void render_page_body(void) {
-    int16_t cy = TXT_Y;
-    int16_t caret_x = TXT_X, caret_y = TXT_Y, caret_h = fnt_height(s_cur_attr);
+    int16_t cy = TXT_Y - s_scroll_y;
+    int16_t caret_x = TXT_X, caret_y = TXT_Y - s_scroll_y, caret_h = fnt_height(s_cur_attr);
     uint16_t s0 = (s_cur < s_anchor) ? s_cur : s_anchor;
     uint16_t s1 = (s_cur > s_anchor) ? s_cur : s_anchor;
     uint16_t idx = 0;
     uint8_t caret_placed = 0;
 
-    g_api->rect_fill(PG_X + 2, PG_Y + 2, PG_W - 4, PG_H - 4, PAT_WHITE);
+    g_api->rect_fill(PG_X, PG_Y, PG_W, PG_H, PAT_WHITE);
 
-    while (idx < s_len_doc && cy + 9 <= TXT_Y + TXT_H) {
-        int16_t lw, lh, cx;
+    while (idx < s_len_doc && cy < TXT_Y + TXT_H) {
+        int16_t lw, lh, cx, step;
         uint16_t end = measure_line(idx, &lw, &lh);
-        uint8_t centered = (s_attr[idx] & ALIGN_CENTER) ? 1 : 0;
+        uint8_t aln = ATTR_ALIGN(s_attr[idx]);
         uint16_t i;
+        int16_t spaces = 0, extra = 0, sp_rem = 0, sp_add = 0;
+        uint8_t wrapped = (end < s_len_doc && s_text[end - 1] != '\n') ? 1 : 0;
+        uint8_t visible = (cy + lh > PG_Y && cy < TXT_Y + TXT_H) ? 1 : 0;
 
-        cx = centered ? (TXT_X + (TXT_W - lw) / 2) : TXT_X;
+        step = line_step_h(lh);
+        cx = line_start_x(aln, lw);
+
+        if (visible && aln == ALIGN_FULL && wrapped && lw < TXT_W) {
+            for (i = idx; i < end; i++) {
+                if (s_text[i] == ' ') spaces++;
+            }
+            if (spaces > 0) {
+                extra = TXT_W - lw;
+                sp_add = extra / spaces;
+                sp_rem = extra % spaces;
+            }
+        }
+
         for (i = idx; i < end; i++) {
             if (i == s_cur) {
                 caret_x = cx;
@@ -553,18 +725,23 @@ static void render_page_body(void) {
             if (s_text[i] == '\n') continue;
             {
                 int16_t cw = fnt_char_w(s_attr[i], s_text[i]);
-                int16_t ch = fnt_height(s_attr[i]);
-                /* Baseline align smaller fonts with taller Title headings */
-                int16_t gy = cy + (lh - ch);
-                uint8_t inv = (i >= s0 && i < s1) ? 1 : 0;
-                fnt_draw_glyph(cx, gy, s_attr[i], s_text[i], inv);
+                if (visible) {
+                    int16_t ch = fnt_height(s_attr[i]);
+                    int16_t gy = cy + (lh - ch);
+                    uint8_t inv = (i >= s0 && i < s1) ? 1 : 0;
+                    fnt_draw_glyph(cx, gy, s_attr[i], s_text[i], inv);
+                }
                 cx += cw;
+                if (s_text[i] == ' ' && spaces > 0) {
+                    cx += sp_add;
+                    if (sp_rem > 0) { cx++; sp_rem--; }
+                }
             }
         }
         if (end == s_len_doc && s_cur == s_len_doc && !caret_placed) {
             if (s_len_doc > 0 && s_text[s_len_doc - 1] == '\n') {
-                caret_x = (s_cur_attr & ALIGN_CENTER) ? (TXT_X + TXT_W / 2) : TXT_X;
-                caret_y = cy + lh + 2;
+                caret_x = line_start_x(ATTR_ALIGN(s_cur_attr), 0);
+                caret_y = cy + step;
                 caret_h = fnt_height(s_cur_attr);
             } else {
                 caret_x = cx;
@@ -573,62 +750,172 @@ static void render_page_body(void) {
             }
             caret_placed = 1;
         }
-        cy += lh + 2;
+        cy += step;
         idx = end;
     }
 
-    if (s0 == s1 && caret_y + caret_h <= TXT_Y + TXT_H + 4) {
+    if (s0 == s1 && caret_y >= PG_Y && caret_y + caret_h <= PG_Y + PG_H) {
         g_api->vline(caret_x, caret_y, caret_h, 0);
     }
 
     /* Draw inline PHOTO.SCR graphic below text if embedded on this page */
-    if (s_photo_w > 0 && s_photo_h > 0 && cy + 4 < PG_Y + PG_H - 6) {
+    if (s_photo_w > 0 && s_photo_h > 0 && cy + 4 >= PG_Y && cy + 4 < PG_Y + PG_H - 6) {
         int16_t avail_h = (PG_Y + PG_H - 6) - (cy + 2);
         int16_t ph = ((int16_t)s_photo_h > avail_h) ? avail_h : (int16_t)s_photo_h;
         int16_t pw = ((int16_t)s_photo_w > TXT_W - 24) ? (TXT_W - 24) : (int16_t)s_photo_w;
-        int16_t px = TXT_X + (TXT_W - pw) / 2;
+        int16_t px = TXT_X + ((TXT_W - pw) >> 1);
         if (ph > 4 && pw > 4) {
             g_api->rect_frame(px - 1, cy + 1, pw + 2, ph + 2, 0);
             g_api->blit_bitmap(px, cy + 2, pw, ph, (const uint8_t __far *)s_photo_bits, BLIT_COPY);
         }
     }
 
-    draw_dog_ear(PG_X + 1, PG_Y + PG_H - PG_DOG_SZ - 1, PG_DOG_SZ);
+    draw_dog_ear(PG_X, PG_Y + PG_H - PG_DOG_SZ, PG_DOG_SZ);
     g_api->flush();
 }
 
-static void draw_all(void) {
-    int i;
-    char info[48], num[8];
-    uint8_t fid = ATTR_FONT(s_cur_attr);
-
-    g_api->rect_fill(0, GEOS_MENU_BAR_H, GEOS_W, GEOS_H - GEOS_MENU_BAR_H, PAT_GRAY50);
-    g_api->menu_draw_bar(s_menus, 5, -1);
-
-    /* Formatting Ruler / Toolbar (y=14..30) */
-    g_api->rect_fill(0, 14, GEOS_W, 17, PAT_WHITE);
-    g_api->hline(0, 30, GEOS_W, 0);
-    for (i = 0; i < FONT_COUNT; i++) {
-        g_api->draw_button(6 + i * 44, 16, 42, 13, s_fnt_names[i], (uint8_t)(fid == i));
+static const char *doc_title_short(void) {
+    const char *p = s_doc_path, *last = s_doc_path;
+    if (!s_doc_path[0]) return "Untitled";
+    while (*p) {
+        if (*p == '/' || *p == ':') last = p + 1;
+        p++;
     }
-    g_api->draw_button(190, 16, 18, 13, "B", (uint8_t)((s_cur_attr & STYLE_BOLD) != 0));
-    g_api->draw_button(210, 16, 18, 13, "I", (uint8_t)((s_cur_attr & STYLE_ITALIC) != 0));
-    g_api->draw_button(230, 16, 18, 13, "U", (uint8_t)((s_cur_attr & STYLE_UNDER) != 0));
-    g_api->draw_button(256, 16, 18, 13, "L", (uint8_t)((s_cur_attr & ALIGN_CENTER) == 0));
-    g_api->draw_button(276, 16, 18, 13, "C", (uint8_t)((s_cur_attr & ALIGN_CENTER) != 0));
+    return last[0] ? last : "Untitled";
+}
 
-    s_cpy(info, "Pg "); u16_str((uint16_t)(s_page + 1), num); s_cat(info, num);
-    s_cat(info, "/16 | ");
-    s_cat(info, s_doc_path[0] ? s_doc_path : "Untitled.VLR");
-    if (s_dirty) s_cat(info, "*");
-    g_api->draw_text_clip(304, 19, 330, info, 0);
+static void draw_page_viewport_box(void) {
+    char pnum[8];
+    int16_t pw, bar_y;
 
-    /* Shadowed Page Sheet */
-    g_api->rect_shadow(PG_X, PG_Y, PG_W, PG_H, PAT_WHITE);
+    g_api->rect_fill(s_pgbox_x, 0, 24, GEOS_MENU_BAR_H, PAT_WHITE);
+    g_api->rect_frame(s_pgbox_x, 0, 24, GEOS_MENU_BAR_H, 0);
+    u16_str((uint16_t)(s_page + 1), pnum);
+    pw = g_api->text_width(pnum);
+    g_api->draw_text(s_pgbox_x + ((24 - pw) >> 1), 4, pnum, 0);
+
+    /* Black viewport indicator rectangle tracking vertical position on A4 page */
+    bar_y = (int16_t)(1 + (s_scroll_y * 9) / A4_MAX_SCROLL);
+    if (bar_y < 1) bar_y = 1;
+    if (bar_y > 10) bar_y = 10;
+    g_api->rect_invert(s_pgbox_x + 2, bar_y, 20, 3);
+}
+
+static void draw_top_bar_chrome(void) {
+    int16_t menu_end, y;
+    uint8_t i;
+
+    g_api->menu_draw_bar(s_menus, MENU_COUNT, -1);
+
+    /* Dashed vertical dividers between lowercase menus */
+    for (i = 1; i < MENU_COUNT; i++) {
+        int16_t dx = s_menus[i].x - 1;
+        for (y = 2; y < GEOS_MENU_BAR_H - 2; y += 2) {
+            g_api->putpixel(dx, y, 0);
+        }
+    }
+    menu_end = s_menus[MENU_COUNT - 1].x + s_menus[MENU_COUNT - 1].w + 1;
+    g_api->vline(menu_end, 0, GEOS_MENU_BAR_H, 0);
+
+    /* Iconic C64 geoWrite A4 Page Viewport Box right next to menus */
+    s_pgbox_x = menu_end + 1;
+    draw_page_viewport_box();
+
+    /* Gray desktop strip + Classic GEOS horizontal-striped document title tab */
+    {
+        int16_t gap_x = s_pgbox_x + 24;
+        int16_t tx = gap_x + 6;
+        int16_t tw = 564 - tx;
+        int16_t ty = 1, th = 13;
+        char tbuf[32];
+        int16_t lw, lx;
+
+        if (gap_x < 570) {
+            g_api->rect_fill(gap_x, 0, 570 - gap_x, GEOS_MENU_BAR_H, PAT_GRAY50);
+        }
+
+        s_ncpy(tbuf, doc_title_short(), sizeof(tbuf) - 2);
+        if (s_dirty) s_cat(tbuf, "*");
+        lw = g_api->text_width(tbuf);
+        lx = tx + ((tw - lw) >> 1);
+
+        if (tw > 40) {
+            g_api->rect_fill(tx + 2, ty + 1, tw - 4, th - 1, PAT_WHITE);
+            g_api->hline(tx + 3, ty, tw - 6, 0);
+            g_api->putpixel(tx + 2, ty + 1, 0); g_api->putpixel(tx + 1, ty + 2, 0);
+            g_api->putpixel(tx + tw - 3, ty + 1, 0); g_api->putpixel(tx + tw - 2, ty + 2, 0);
+            g_api->vline(tx, ty + 3, th - 3, 0);
+            g_api->vline(tx + tw - 1, ty + 3, th - 3, 0);
+            for (y = ty + 2; y < ty + th; y += 2) {
+                int16_t inset = (y == ty + 2) ? 2 : 1;
+                g_api->hline(tx + inset, y, tw - (inset << 1), 0);
+            }
+            g_api->rect_fill(lx - 8, ty + 2, lw + 16, th - 3, PAT_WHITE);
+            g_api->draw_text_clip(lx, ty + 3, tw - 20, tbuf, 0);
+        }
+    }
+}
+
+static void draw_tiny_check(int16_t x, int16_t y, uint8_t checked) {
+    g_api->rect_fill(x, y, 8, 7, checked ? PAT_BLACK : PAT_WHITE);
+    g_api->rect_frame(x, y, 8, 7, 0);
+}
+
+static void draw_ruler_bar(void) {
+    int16_t x;
+    uint8_t aln = ATTR_ALIGN(s_cur_attr);
+
+    /* White ruler + justification/spacing bar (y = 14..32) */
+    g_api->rect_fill(0, 14, GEOS_W, 19, PAT_WHITE);
+
+    /* Row 1 (y = 14..22): Classic geoWrite Inch Ruler */
+    g_api->hline(0, 22, GEOS_W, 0);
+    for (x = 10; x < GEOS_W; x += 10) {
+        int16_t rel = x - 10;
+        if ((rel % 80) == 0 && rel > 0) {
+            char d[2];
+            d[0] = (char)('1' + (rel / 80));
+            d[1] = '\0';
+            g_api->vline(x, 15, 7, 0);
+            g_api->draw_text(x + 3, 14, d, 0);
+        } else if ((rel % 40) == 0) {
+            g_api->vline(x, 18, 4, 0);
+        } else if ((rel % 20) == 0) {
+            g_api->vline(x, 20, 2, 0);
+        } else {
+            g_api->putpixel(x, 21, 0);
+        }
+    }
+    /* Left & right margin markers on ruler */
+    g_api->hline(TXT_X - 2, 15, 5, 0);
+    g_api->vline(TXT_X, 15, 7, 0);
+    g_api->hline(TXT_X + TXT_W - 2, 15, 5, 0);
+    g_api->vline(TXT_X + TXT_W, 15, 7, 0);
+
+    /* Row 2 (y = 23..32): Justification & Line Spacing checkboxes */
+    g_api->draw_text(10,  24, "LEFT",   0); draw_tiny_check(42,  24, (uint8_t)(aln == ALIGN_LEFT));
+    g_api->draw_text(58,  24, "CENTER", 0); draw_tiny_check(106, 24, (uint8_t)(aln == ALIGN_CENTER));
+    g_api->draw_text(122, 24, "RIGHT",  0); draw_tiny_check(162, 24, (uint8_t)(aln == ALIGN_RIGHT));
+    g_api->draw_text(178, 24, "FULL",   0); draw_tiny_check(210, 24, (uint8_t)(aln == ALIGN_FULL));
+    g_api->draw_text(226, 24, "<- JUSTIFICATION", 0);
+
+    g_api->draw_text(386, 24, "LINE SPACING ->", 0);
+    g_api->draw_text(500, 24, "1",   0); draw_tiny_check(510, 24, (uint8_t)(s_line_space == 0));
+    g_api->draw_text(528, 24, "1.5", 0); draw_tiny_check(550, 24, (uint8_t)(s_line_space == 1));
+    g_api->draw_text(568, 24, "2",   0); draw_tiny_check(580, 24, (uint8_t)(s_line_space == 2));
+
+    g_api->hline(0, 32, GEOS_W, 0);
+}
+
+static void draw_all(void) {
+    draw_top_bar_chrome();
+    draw_ruler_bar();
     render_page_body();
     g_api->bg_capture_all();
     g_api->flush();
 }
+
+static void flip_page(int8_t delta);
 
 static int dispatch_cmd(uint16_t cmd) {
     switch (cmd) {
@@ -642,7 +929,7 @@ static int dispatch_cmd(uint16_t cmd) {
     case CMD_DA_SYSINFO: g_api->da_sysinfo(); break;
     case CMD_QUIT:       return 1;
     case CMD_FILE_NEW:
-        s_len_doc = 0; s_cur = 0; s_anchor = 0;
+        s_len_doc = 0; s_cur = 0; s_anchor = 0; s_scroll_y = 0;
         s_photo_w = 0; s_photo_h = 0; s_photo_bytes = 0;
         s_doc_path[0] = '\0'; s_page = 0; s_dirty = 0;
         draw_all();
@@ -653,7 +940,7 @@ static int dispatch_cmd(uint16_t cmd) {
             s_ncpy(p, s_doc_path[0] ? s_doc_path : "SYS:/GEOS/DOC.VLR", sizeof(p));
             if (g_api->dlg_input("Open Document", "VLIR (.VLR) path:", p, sizeof(p)) && p[0]) {
                 s_ncpy(s_doc_path, p, sizeof(s_doc_path));
-                s_page = 0; s_dirty = 0;
+                s_page = 0; s_dirty = 0; s_scroll_y = 0;
                 load_page_from_vlir(s_doc_path, s_page);
                 draw_all();
             }
@@ -759,16 +1046,63 @@ static int dispatch_cmd(uint16_t cmd) {
         s_dirty = 1;
         render_page_body();
         break;
-    case CMD_FNT_BSW:   gw_apply_font(FONT_BSW);   draw_all(); break;
-    case CMD_FNT_ROMA:  gw_apply_font(FONT_ROMA);  draw_all(); break;
-    case CMD_FNT_MONO:  gw_apply_font(FONT_MONO);  draw_all(); break;
-    case CMD_FNT_TITLE: gw_apply_font(FONT_TITLE); draw_all(); break;
-    case CMD_STY_PLAIN: gw_toggle_style(0);            draw_all(); break;
-    case CMD_STY_BOLD:  gw_toggle_style(STYLE_BOLD);   draw_all(); break;
-    case CMD_STY_ITALIC:gw_toggle_style(STYLE_ITALIC); draw_all(); break;
-    case CMD_STY_UNDER: gw_toggle_style(STYLE_UNDER);  draw_all(); break;
-    case CMD_ALN_LEFT:  gw_set_align(0); draw_all(); break;
-    case CMD_ALN_CENTER:gw_set_align(1); draw_all(); break;
+    case CMD_OPT_WCOUNT:
+        {
+            uint16_t i, words = 0;
+            uint8_t in_w = 0;
+            char l1[40], num[8];
+            for (i = 0; i < s_len_doc; i++) {
+                char c = s_text[i];
+                if (c == ' ' || c == '\n' || c == '\t') in_w = 0;
+                else if (!in_w) { in_w = 1; words++; }
+            }
+            s_cpy(l1, "Words: "); u16_str(words, num); s_cat(l1, num);
+            s_cat(l1, "  |  Chars: "); u16_str(s_len_doc, num); s_cat(l1, num);
+            g_api->dlg_alert("Word Count", l1, "Current page statistics");
+        }
+        break;
+    case CMD_OPT_SP1:     s_line_space = 0; draw_all(); break;
+    case CMD_OPT_SP15:    s_line_space = 1; draw_all(); break;
+    case CMD_OPT_SP2:     s_line_space = 2; draw_all(); break;
+    case CMD_PG_NEXT:     flip_page(1);  break;
+    case CMD_PG_PREV:     flip_page(-1); break;
+    case CMD_PG_GOTO:
+        {
+            char p[8];
+            u16_str((uint16_t)(s_page + 1), p);
+            if (g_api->dlg_input("Goto Page", "Page number (1-16):", p, sizeof(p)) && p[0]) {
+                uint16_t n = 0;
+                const char *q = p;
+                while (*q >= '0' && *q <= '9') { n = (uint16_t)(n * 10 + (*q - '0')); q++; }
+                if (n >= 1 && n <= GW_MAX_PAGES) {
+                    if (s_dirty && s_doc_path[0]) { save_page_to_vlir(s_doc_path, s_page); s_dirty = 0; }
+                    s_page = (uint8_t)(n - 1);
+                    s_scroll_y = 0;
+                    load_page_from_vlir(s_doc_path, s_page);
+                    draw_all();
+                }
+            }
+        }
+        break;
+    case CMD_PG_CLEAR:
+        s_len_doc = 0; s_cur = 0; s_anchor = 0; s_scroll_y = 0;
+        s_photo_w = 0; s_photo_h = 0; s_photo_bytes = 0;
+        s_dirty = 1;
+        draw_all();
+        break;
+    case CMD_FNT_BSW:     gw_apply_font(FONT_BSW);   draw_all(); break;
+    case CMD_FNT_ROMA:    gw_apply_font(FONT_ROMA);  draw_all(); break;
+    case CMD_FNT_MONO:    gw_apply_font(FONT_MONO);  draw_all(); break;
+    case CMD_FNT_TITLE:   gw_apply_font(FONT_TITLE); draw_all(); break;
+    case CMD_STY_PLAIN:   gw_toggle_style(0);             draw_all(); break;
+    case CMD_STY_BOLD:    gw_toggle_style(STYLE_BOLD);    draw_all(); break;
+    case CMD_STY_ITALIC:  gw_toggle_style(STYLE_ITALIC);  draw_all(); break;
+    case CMD_STY_UNDER:   gw_toggle_style(STYLE_UNDER);   draw_all(); break;
+    case CMD_STY_OUTLINE: gw_toggle_style(STYLE_OUTLINE); draw_all(); break;
+    case CMD_ALN_LEFT:    gw_set_align(ALIGN_LEFT);   draw_all(); break;
+    case CMD_ALN_CENTER:  gw_set_align(ALIGN_CENTER); draw_all(); break;
+    case CMD_ALN_RIGHT:   gw_set_align(ALIGN_RIGHT);  draw_all(); break;
+    case CMD_ALN_FULL:    gw_set_align(ALIGN_FULL);   draw_all(); break;
     }
     return 0;
 }
@@ -780,6 +1114,7 @@ static void flip_page(int8_t delta) {
     }
     if (delta > 0) s_page = (uint8_t)((s_page + 1) % GW_MAX_PAGES);
     else           s_page = s_page ? (uint8_t)(s_page - 1) : (GW_MAX_PAGES - 1);
+    s_scroll_y = 0;
     load_page_from_vlir(s_doc_path, s_page);
     draw_all();
 }
@@ -816,7 +1151,7 @@ void app_main(void) {
         s_dirty = 0;
     }
 
-    g_api->menu_layout(s_menus, 5);
+    g_api->menu_layout(s_menus, MENU_COUNT);
     draw_all();
     g_api->cursor_show();
 
@@ -852,33 +1187,52 @@ void app_main(void) {
 
         if (key == KEY_ESC) break;
         if (key == KEY_F10) {
-            uint16_t cmd = g_api->menu_track(s_menus, 5, 0);
+            uint16_t cmd = g_api->menu_track(s_menus, MENU_COUNT, 0);
+            draw_top_bar_chrome();
+            g_api->flush();
             if (cmd && dispatch_cmd(cmd)) break;
         } else if (key == KEY_CTRL_A) { dispatch_cmd(CMD_EDIT_SELALL); }
         else if (key == KEY_CTRL_C)   { dispatch_cmd(CMD_EDIT_COPY); }
         else if (key == KEY_CTRL_X)   { dispatch_cmd(CMD_EDIT_CUT); }
         else if (key == KEY_CTRL_V)   { dispatch_cmd(CMD_EDIT_PASTE); }
+        else if (key == 2)            { dispatch_cmd(CMD_STY_BOLD); }  /* Ctrl+B */
+        else if (key == 21)           { dispatch_cmd(CMD_STY_UNDER); } /* Ctrl+U */
         else if (key == KEY_PGDN)     { flip_page(1); }
         else if (key == KEY_PGUP)     { flip_page(-1); }
-        else if (key == KEY_LEFT) {
+        else if (key == KEY_UP) {
+            s_scroll_y -= 16;
+            gw_clamp_scroll();
+            draw_page_viewport_box();
+            render_page_body();
+        } else if (key == KEY_DOWN) {
+            s_scroll_y += 16;
+            gw_clamp_scroll();
+            draw_page_viewport_box();
+            render_page_body();
+        } else if (key == KEY_LEFT) {
             if (s_cur > 0) s_cur--;
             if (!shift) s_anchor = s_cur;
+            gw_ensure_caret_visible();
             render_page_body();
         } else if (key == KEY_RIGHT) {
             if (s_cur < s_len_doc) s_cur++;
             if (!shift) s_anchor = s_cur;
+            gw_ensure_caret_visible();
             render_page_body();
         } else if (key == KEY_HOME) {
             s_cur = 0;
             if (!shift) s_anchor = s_cur;
+            gw_ensure_caret_visible();
             render_page_body();
         } else if (key == KEY_END) {
             s_cur = s_len_doc;
             if (!shift) s_anchor = s_cur;
+            gw_ensure_caret_visible();
             render_page_body();
         } else if (key == KEY_BACKSPACE) {
             if (s_cur != s_anchor) {
                 gw_delete_selection();
+                gw_ensure_caret_visible();
                 render_page_body();
             } else if (s_cur > 0) {
                 uint16_t i;
@@ -887,11 +1241,13 @@ void app_main(void) {
                     s_attr[i] = s_attr[i + 1];
                 }
                 s_cur--; s_len_doc--; s_anchor = s_cur; s_dirty = 1;
+                gw_ensure_caret_visible();
                 render_page_body();
             }
         } else if (key == KEY_DEL) {
             if (s_cur != s_anchor) {
                 gw_delete_selection();
+                gw_ensure_caret_visible();
                 render_page_body();
             } else if (s_cur < s_len_doc) {
                 uint16_t i;
@@ -900,50 +1256,72 @@ void app_main(void) {
                     s_attr[i] = s_attr[i + 1];
                 }
                 s_len_doc--; s_dirty = 1;
+                gw_ensure_caret_visible();
                 render_page_body();
             }
         } else if (key == KEY_ENTER) {
             gw_insert_char('\n', s_cur_attr);
+            gw_ensure_caret_visible();
             render_page_body();
         } else if (key >= 32 && key <= 126) {
             gw_insert_char((char)key, s_cur_attr);
+            gw_ensure_caret_visible();
             render_page_body();
         }
 
         if (click || rclick) {
-            if (click && my < GEOS_MENU_BAR_H) {
-                uint8_t i;
-                for (i = 0; i < 5; i++) {
-                    if (mx >= s_menus[i].x && mx < s_menus[i].x + s_menus[i].w) {
-                        uint16_t cmd = g_api->menu_track(s_menus, 5, (int8_t)i);
-                        if (cmd && dispatch_cmd(cmd)) goto quit_write;
-                        break;
+            /* Top Menu Bar & A4 Page Viewport Box */
+            if (my < GEOS_MENU_BAR_H) {
+                if (click && pt_in(mx, my, s_pgbox_x, 0, 24, GEOS_MENU_BAR_H)) {
+                    /* Click or drag vertically inside A4 page box to scroll viewport */
+                    while (1) {
+                        int16_t rel = my - 2;
+                        int16_t nscroll;
+                        if (rel < 0) rel = 0;
+                        if (rel > 9) rel = 9;
+                        nscroll = (int16_t)((rel * A4_MAX_SCROLL) / 9);
+                        if (nscroll != s_scroll_y) {
+                            s_scroll_y = nscroll;
+                            draw_page_viewport_box();
+                            render_page_body();
+                        }
+                        if (!g_api->has_hw_mouse || !(btns & 1)) break;
+                        g_api->input_poll(0, 0, 0, &mx, &my, &btns);
+                    }
+                    continue;
+                }
+                if (click) {
+                    uint8_t i;
+                    for (i = 0; i < MENU_COUNT; i++) {
+                        if (mx >= s_menus[i].x && mx < s_menus[i].x + s_menus[i].w) {
+                            uint16_t cmd = g_api->menu_track(s_menus, MENU_COUNT, (int8_t)i);
+                            draw_top_bar_chrome();
+                            g_api->flush();
+                            if (cmd && dispatch_cmd(cmd)) goto quit_write;
+                            break;
+                        }
                     }
                 }
                 continue;
             }
-            /* Formatting Toolbar */
-            if (click && my >= 14 && my <= 30) {
-                int i;
-                for (i = 0; i < FONT_COUNT; i++) {
-                    if (pt_in(mx, my, 6 + i * 44, 16, 42, 13)) {
-                        gw_apply_font((uint8_t)i); draw_all(); break;
-                    }
-                }
-                if (pt_in(mx, my, 190, 16, 18, 13)) { gw_toggle_style(STYLE_BOLD);   draw_all(); }
-                if (pt_in(mx, my, 210, 16, 18, 13)) { gw_toggle_style(STYLE_ITALIC); draw_all(); }
-                if (pt_in(mx, my, 230, 16, 18, 13)) { gw_toggle_style(STYLE_UNDER);  draw_all(); }
-                if (pt_in(mx, my, 256, 16, 18, 13)) { gw_set_align(0); draw_all(); }
-                if (pt_in(mx, my, 276, 16, 18, 13)) { gw_set_align(1); draw_all(); }
+            /* Ruler: Justification & Line Spacing checkboxes (y = 22..32) */
+            if (click && my >= 22 && my <= 32) {
+                if (pt_in(mx, my, 8,   22, 46, 11)) { gw_set_align(ALIGN_LEFT);   draw_all(); }
+                else if (pt_in(mx, my, 56,  22, 62, 11)) { gw_set_align(ALIGN_CENTER); draw_all(); }
+                else if (pt_in(mx, my, 120, 22, 54, 11)) { gw_set_align(ALIGN_RIGHT);  draw_all(); }
+                else if (pt_in(mx, my, 176, 22, 46, 11)) { gw_set_align(ALIGN_FULL);   draw_all(); }
+                else if (pt_in(mx, my, 496, 22, 26, 11)) { s_line_space = 0; draw_all(); }
+                else if (pt_in(mx, my, 524, 22, 38, 11)) { s_line_space = 1; draw_all(); }
+                else if (pt_in(mx, my, 564, 22, 28, 11)) { s_line_space = 2; draw_all(); }
                 continue;
             }
             /* Dog-ear page flip corner */
-            if (pt_in(mx, my, PG_X + 1, PG_Y + PG_H - PG_DOG_SZ - 1, PG_DOG_SZ, PG_DOG_SZ)) {
+            if (pt_in(mx, my, PG_X, PG_Y + PG_H - PG_DOG_SZ, PG_DOG_SZ, PG_DOG_SZ)) {
                 flip_page(rclick ? -1 : 1);
                 continue;
             }
-            /* Click & drag inside page sheet to place caret / select text */
-            if (click && pt_in(mx, my, PG_X + 2, PG_Y + 2, PG_W - 4, PG_H - 4)) {
+            /* Click & drag inside full-width page sheet to place caret / select text */
+            if (click && pt_in(mx, my, PG_X, PG_Y, PG_W, PG_H)) {
                 s_cur = gw_hit_char(mx, my);
                 s_anchor = s_cur;
                 render_page_body();

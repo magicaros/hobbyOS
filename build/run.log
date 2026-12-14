@@ -1,5 +1,5 @@
 #
-# 86Box v7.0 logfile, created 2026/12/13 04:28:34
+# 86Box v7.0 logfile, created 2026/12/14 00:09:04
 #
 # Emulator path: /usr/local/bin/
 # Global configuration file: /home/magicben/.local/share/86Box/86box_global.cfg
@@ -69,12 +69,13 @@ Line 2 appended via SYS_FILE_APPEND
   - PICS/ <DIR>
   - MODELS/ <DIR>
   - MUSIC/ <DIR>
-  - BOOT.SH (42 bytes)
+  - BOOT.SH (65 bytes)
   - KEYMAPS/ <DIR>
   - DOCS/ <DIR>
 [EXEC] /BIN/HELLO.BIN exited with code 0
 GEOS Kernal: Running Phase 2B Task Switcher self-test...
 [2J[HGEOS: ALL PHASE 2B TESTS PASSED! (SlotMZ/SwapEMS-XMS-Disk/DESKTOP/GEOPAINT)
+GEOS_TEST_DONE
 
 hobbyOS User-Space Shell (/BIN/SHELL.BIN). Type 'help' for commands.
-SYS:/> corrupted double-linked list
+SYS:/> 

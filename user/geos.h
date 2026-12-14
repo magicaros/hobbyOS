@@ -154,7 +154,7 @@ typedef struct {
  * Declarative Menu Definitions (DoMenu)
  * ========================================================================= */
 #define GEOS_MENU_BAR_H     14
-#define GEOS_MAX_MENUS      6
+#define GEOS_MAX_MENUS      8
 #define GEOS_MAX_MENU_ITEMS 10
 
 typedef struct {

@@ -1058,6 +1058,20 @@ static int run_self_test(uint8_t force_cga) {
     }
     s_tasks[2].active = 0;
 
+    if (task_load_mz(3, "/GEOS/APPS/GEOCALC.GEO", "/t") != 0) {
+        os_puts("GEOS TEST FAIL: load GEOCALC.GEO\n");
+        goto fail;
+    }
+    s_cur_task = 3;
+    s_in_task = 1;
+    reason = geos_task_resume(&s_tasks[3].ctx);
+    s_in_task = 0;
+    if (reason != TASK_YIELD_EXIT) {
+        os_puts("GEOS TEST FAIL: GEOCALC.GEO yield\n");
+        goto fail;
+    }
+    s_tasks[3].active = 0;
+
     /* 3. Swap Task 0 back in from EMS/XMS/Disk */
     if (task_swap_in(0) != 0) {
         os_puts("GEOS TEST FAIL: task_swap_in(0)\n");
