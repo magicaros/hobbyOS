@@ -1119,10 +1119,10 @@ void geos_input_poll(uint16_t *out_key, uint8_t *out_click, uint8_t *out_rclick)
     }
 
     if (g_input.emu_mouse) {
-        /* Live IRQ1 key-state polling: smooth 8-direction diagonals + simultaneous PgUp/PgDn drag! */
+        /* Live IRQ1 key-state polling: smooth 8-direction diagonals + Space/Ctrl buttons! */
         uint8_t dir = 0;
-        if (os_keyb_state(0x49)) btns |= 1; /* PgUp = Left mouse button */
-        if (os_keyb_state(0x51)) btns |= 2; /* PgDn = Right mouse button */
+        if (os_keyb_state(0x39)) btns |= 1; /* Space     = Left mouse button */
+        if (os_keyb_state(0x1D)) btns |= 2; /* Left Ctrl = Right mouse button */
 
         if (os_keyb_state(0x4B)) dir |= 1;  /* Left */
         if (os_keyb_state(0x4D)) dir |= 2;  /* Right */
@@ -1146,9 +1146,9 @@ void geos_input_poll(uint16_t *out_key, uint8_t *out_click, uint8_t *out_rclick)
         }
         s_emu_prev_dir = dir;
 
-        /* Drain emulated arrow / PgUp / PgDn keys so keyboard buffer never overflows */
+        /* Drain emulated arrow & Space keys so keyboard buffer never overflows or leaks */
         if (key == KEY_UP || key == KEY_DOWN || key == KEY_LEFT || key == KEY_RIGHT ||
-            key == KEY_PGUP || key == KEY_PGDN) {
+            key == ' ') {
             key = 0;
         }
     }
