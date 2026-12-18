@@ -182,11 +182,13 @@ void app_main(void) {
         os_exit(1);
     }
 
+#ifdef GEOS_SELF_TEST
     if (args && args[0] == '/' && (args[1] == 't' || args[1] == 'T')) {
         draw_da_window(wx, wy, ww, wh, "Music Player");
         g_api->flush();
         g_api->app_exit(0);
     }
+#endif
 
     path[0] = '\0';
     if (args && args[0] && ends_with_imf(args)) {

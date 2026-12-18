@@ -68,11 +68,15 @@ void app_main(void) {
         os_exit(1);
     }
 
+#ifdef GEOS_SELF_TEST
     if (args && args[0] == '/' && (args[1] == 't' || args[1] == 'T')) {
         draw_da_window(wx, wy, ww, wh, "hobbyOS GEOS - System Info");
         g_api->flush();
         g_api->app_exit(0);
     }
+#else
+    (void)args;
+#endif
 
     g_api->cursor_show();
 

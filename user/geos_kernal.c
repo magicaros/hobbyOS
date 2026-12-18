@@ -960,16 +960,10 @@ void __far __cdecl api_scrap_get_dir(char __far *out_dir, uint16_t max_len) {
     near_to_far_str(out_dir, s_str1, max_len);
 }
 int __far __cdecl api_scrap_write_text(const char __far *text, uint16_t len) {
-    uint16_t n = (len >= sizeof(s_str1)) ? (uint16_t)(sizeof(s_str1) - 1) : len;
-    if (n > 0) g_fmemcpy((void __far *)s_str1, text, n);
-    s_str1[n] = '\0';
-    return geos_scrap_write_text(s_str1, n);
+    return geos_scrap_write_text(text, len);
 }
 int __far __cdecl api_scrap_read_text(char __far *buf, uint16_t max_len) {
-    uint16_t cap = (max_len > sizeof(s_str1)) ? (uint16_t)sizeof(s_str1) : max_len;
-    int rd = geos_scrap_read_text(s_str1, cap);
-    if (rd >= 0 && buf && max_len > 0) near_to_far_str(buf, s_str1, max_len);
-    return rd;
+    return geos_scrap_read_text(buf, max_len);
 }
 int __far __cdecl api_scrap_write_photo(uint16_t w, uint16_t h,
                                         const uint8_t __far *bits, uint16_t byte_len) {
@@ -1181,6 +1175,7 @@ static void cleanup_all_tasks(void) {
     s_in_task = 0;
 }
 
+#ifdef GEOS_SELF_TEST
 /* =========================================================================
  * Headless Self-Test (/t): tests MZ slot load + EMS/XMS/Disk suspend/resume!
  * ========================================================================= */
@@ -1280,6 +1275,42 @@ static int run_self_test(uint8_t force_cga) {
     }
     s_tasks[3].active = 0;
 
+    {
+        char p[80];
+        build_geos_path("APPS/GEOCHART.GEO", p, sizeof(p));
+        if (task_load_mz(3, p, "/t") != 0) {
+            os_puts("GEOS TEST FAIL: load GEOCHART.GEO\n");
+            goto fail;
+        }
+    }
+    s_cur_task = 3;
+    s_in_task = 1;
+    reason = geos_task_resume(&s_tasks[3].ctx);
+    s_in_task = 0;
+    if (reason != TASK_YIELD_EXIT) {
+        os_puts("GEOS TEST FAIL: GEOCHART.GEO yield\n");
+        goto fail;
+    }
+    s_tasks[3].active = 0;
+
+    {
+        char p[80];
+        build_geos_path("APPS/GEOICON.GEO", p, sizeof(p));
+        if (task_load_mz(3, p, "/t") != 0) {
+            os_puts("GEOS TEST FAIL: load GEOICON.GEO\n");
+            goto fail;
+        }
+    }
+    s_cur_task = 3;
+    s_in_task = 1;
+    reason = geos_task_resume(&s_tasks[3].ctx);
+    s_in_task = 0;
+    if (reason != TASK_YIELD_EXIT) {
+        os_puts("GEOS TEST FAIL: GEOICON.GEO yield\n");
+        goto fail;
+    }
+    s_tasks[3].active = 0;
+
     /* 3. Verify dynamic /GEOS/DA/*.DA auto-discovery & overlay execution */
     scan_da_dir();
     if (s_da_count < 3) {
@@ -1324,6 +1355,7 @@ fail:
     geos_gfx_shutdown();
     return 1;
 }
+#endif /* GEOS_SELF_TEST */
 
 /* =========================================================================
  * Main Resident GEOS Kernal & Cooperative Task Switcher Loop
@@ -1331,7 +1363,9 @@ fail:
 void app_main(void) {
     const char *args = os_get_args();
     uint8_t force_cga = 0;
+#ifdef GEOS_SELF_TEST
     uint8_t self_test = 0;
+#endif
     char initial_app[96];
     char initial_args[128];
     char opt_root[40];
@@ -1349,9 +1383,12 @@ void app_main(void) {
         while (*p == ' ') p++;
         while (*p) {
             if (*p == '/' || *p == '-') {
+#ifdef GEOS_SELF_TEST
                 if ((p[1] == 't' || p[1] == 'T') && (p[2] == '\0' || p[2] == ' ')) {
                     self_test = 1; p += 2;
-                } else if ((p[1] == 'c' || p[1] == 'C') && (p[2] == 'g' || p[2] == 'G')) {
+                } else
+#endif
+                if ((p[1] == 'c' || p[1] == 'C') && (p[2] == 'g' || p[2] == 'G')) {
                     force_cga = 1; while (*p && *p != ' ') p++;
                 } else if ((p[1] == 'd' || p[1] == 'D') && (p[2] == ' ' || p[2] == ':' || p[2] == '=')) {
                     uint16_t n = 0;
@@ -1380,9 +1417,11 @@ void app_main(void) {
     g_strncpy(s_session.geos_root, s_geos_root, sizeof(s_session.geos_root));
     build_geos_path("DESKTOP.GEO", desk_path, sizeof(desk_path));
 
+#ifdef GEOS_SELF_TEST
     if (self_test) {
         os_exit((uint8_t)run_self_test(force_cga));
     }
+#endif
 
     rc = geos_gfx_init(force_cga);
     if (rc == -2) {

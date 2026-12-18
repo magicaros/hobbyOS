@@ -1134,7 +1134,9 @@ static void flip_page(int8_t delta) {
 
 void app_main(void) {
     const char *args = os_get_args();
+#ifdef GEOS_SELF_TEST
     uint8_t self_test = 0;
+#endif
 
     g_api = geos_api_connect();
     if (!g_api) {
@@ -1145,9 +1147,12 @@ void app_main(void) {
     load_all_fonts();
     s_doc_path[0] = '\0';
 
+#ifdef GEOS_SELF_TEST
     if (args && args[0] == '/' && (args[1] == 't' || args[1] == 'T')) {
         self_test = 1;
-    } else if (args && args[0]) {
+    } else
+#endif
+    if (args && args[0]) {
         s_ncpy(s_doc_path, args, sizeof(s_doc_path));
         load_page_from_vlir(s_doc_path, 0);
     } else {
@@ -1168,6 +1173,7 @@ void app_main(void) {
     draw_all();
     g_api->cursor_show();
 
+#ifdef GEOS_SELF_TEST
     if (self_test) {
         char tp[80];
         uint8_t f;
@@ -1189,6 +1195,7 @@ void app_main(void) {
         g_api->cursor_hide();
         g_api->app_exit(0);
     }
+#endif
 
     while (1) {
         uint16_t key = 0;

@@ -1218,7 +1218,9 @@ static int dispatch_cmd(uint16_t cmd) {
 
 void app_main(void) {
     const char *args = os_get_args();
+#ifdef GEOS_SELF_TEST
     uint8_t self_test = 0;
+#endif
 
     g_api = geos_api_connect();
     if (!g_api) {
@@ -1229,9 +1231,12 @@ void app_main(void) {
     s_file_path[0] = '\0';
     load_all_fonts();
 
+#ifdef GEOS_SELF_TEST
     if (args && args[0] == '/' && (args[1] == 't' || args[1] == 'T')) {
         self_test = 1;
-    } else if (args && args[0]) {
+    } else
+#endif
+    if (args && args[0]) {
         s_ncpy(s_file_path, args, sizeof(s_file_path));
     }
 
@@ -1241,6 +1246,7 @@ void app_main(void) {
     canvas_save_undo();
     g_api->cursor_show();
 
+#ifdef GEOS_SELF_TEST
     if (self_test) {
         char tp[80];
         uint16_t pw = 0, ph = 0;
@@ -1262,6 +1268,7 @@ void app_main(void) {
         g_api->cursor_hide();
         g_api->app_exit(0);
     }
+#endif
 
     while (1) {
         uint16_t key = 0;

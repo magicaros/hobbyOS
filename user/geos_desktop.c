@@ -541,6 +541,10 @@ static int open_selected(void) {
                 geos_path("APPS/GEOCALC.GEO", app, sizeof(app));
                 return launch_geo(app, full);
             }
+            if (s_vlir_hdr.file_type == VLIR_TYPE_CHART) {
+                geos_path("APPS/GEOCHART.GEO", app, sizeof(app));
+                return launch_geo(app, full);
+            }
         }
         g_api->da_notepad(full);
     } else if (ends_with_ci(e->name, ".TXT") || ends_with_ci(e->name, ".MD") ||
@@ -725,9 +729,11 @@ static int dispatch_command(uint16_t cmd) {
 }
 
 void app_main(void) {
+#ifdef GEOS_SELF_TEST
     const char *args = os_get_args();
-    geos_session_t __far *sess;
     uint8_t self_test = 0;
+#endif
+    geos_session_t __far *sess;
 
     g_api = geos_api_connect();
     if (!g_api) {
@@ -735,9 +741,11 @@ void app_main(void) {
         os_exit(1);
     }
 
+#ifdef GEOS_SELF_TEST
     if (args && args[0] == '/' && (args[1] == 't' || args[1] == 'T')) {
         self_test = 1;
     }
+#endif
 
     g_api->menu_layout(s_menus, 5);
     load_drives();
@@ -762,10 +770,12 @@ void app_main(void) {
     draw_desktop_all();
     g_api->cursor_show();
 
+#ifdef GEOS_SELF_TEST
     if (self_test) {
         g_api->cursor_hide();
         g_api->app_exit(0);
     }
+#endif
 
     while (1) {
         uint16_t key = 0;

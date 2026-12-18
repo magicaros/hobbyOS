@@ -326,8 +326,9 @@ static gc_cell_t s_grid[GC_ROWS][GC_COLS];
 static char      s_pool[POOL_MAX];
 static uint16_t  s_pool_used = 0;
 
-/* Active selection, scroll, edit bar & document state */
-static uint8_t   s_cur_c = 0, s_cur_r = 10;  /* A11 like C64 screenshot! */
+/* Active selection (anchor..cur), scroll, edit bar & document state */
+static uint8_t   s_cur_c = 0, s_cur_r = 10;     /* Active/cursor cell (A11) */
+static uint8_t   s_anchor_c = 0, s_anchor_r = 10; /* Selection anchor */
 static uint8_t   s_top_c = 0, s_top_r = 0;
 static uint8_t   s_editing = 0;
 static char      s_edit_buf[64];
@@ -337,10 +338,13 @@ static uint8_t   s_dirty = 0;
 static char      s_doc_path[80];
 static char      s_doc_title[24];
 
-/* Single-cell internal clipboard for Cut/Copy/Paste */
+/* Multi-cell internal clipboard for Cut/Copy/Paste (packed [dr,dc,fmt,style,len,raw...]) */
+#define CLIP_BUF_MAX 6144
 static uint8_t   s_clip_valid = 0;
-static uint8_t   s_clip_fmt = 0, s_clip_style = 0;
-static char      s_clip_raw[64];
+static uint8_t   s_clip_w = 0, s_clip_h = 0;
+static uint8_t   s_clip_src_c = 0, s_clip_src_r = 0;
+static uint16_t  s_clip_len = 0;
+static uint8_t   s_clip_buf[CLIP_BUF_MAX];
 
 /* Scratch buffer for VLIR / CSV I/O */
 static uint8_t   s_io_buf[4096];
@@ -406,6 +410,86 @@ static const char *gc_cell_str(const gc_cell_t *cl) {
 static void gc_cell_coord(uint8_t c, uint8_t r, char *out) {
     out[0] = (char)('A' + c);
     u16_str((uint16_t)(r + 1), out + 1);
+}
+
+static void gc_sel_single(uint8_t c, uint8_t r) {
+    s_cur_c = s_anchor_c = c;
+    s_cur_r = s_anchor_r = r;
+}
+
+static void gc_get_sel(uint8_t *c0, uint8_t *r0, uint8_t *c1, uint8_t *r1) {
+    if (s_anchor_c <= s_cur_c) { *c0 = s_anchor_c; *c1 = s_cur_c; }
+    else                       { *c0 = s_cur_c;    *c1 = s_anchor_c; }
+    if (s_anchor_r <= s_cur_r) { *r0 = s_anchor_r; *r1 = s_cur_r; }
+    else                       { *r0 = s_cur_r;    *r1 = s_anchor_r; }
+}
+
+static uint8_t gc_is_multi_sel(void) {
+    return (uint8_t)(s_anchor_c != s_cur_c || s_anchor_r != s_cur_r);
+}
+
+static int is_ident_ch(char c) {
+    return ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '_');
+}
+
+/* Shift relative cell references in a formula by (dc, dr); keep $ absolute refs locked */
+static void gc_adjust_formula(const char *src, int16_t dc, int16_t dr,
+                              char *dst, uint16_t max_len) {
+    const char *p = src;
+    uint16_t out = 0;
+    uint8_t prev_id = 0;
+
+    if (!max_len) return;
+    if ((dc == 0 && dr == 0) || src[0] != '=') {
+        s_ncpy(dst, src, max_len);
+        return;
+    }
+
+    while (*p && out + 1 < max_len) {
+        if (!prev_id && (*p == '$' || (s_up(*p) >= 'A' && s_up(*p) < 'A' + GC_COLS))) {
+            const char *q = p;
+            uint8_t abs_c = 0, abs_r = 0, col = 0;
+            uint16_t row = 0;
+            uint8_t digits = 0;
+
+            if (*q == '$') { abs_c = 1; q++; }
+            if (s_up(*q) >= 'A' && s_up(*q) < 'A' + GC_COLS) {
+                col = (uint8_t)(s_up(*q) - 'A');
+                q++;
+                if (*q == '$') { abs_r = 1; q++; }
+                while (*q >= '0' && *q <= '9') {
+                    if (row < 100) row = (uint16_t)(row * 10 + (*q - '0'));
+                    digits++;
+                    q++;
+                }
+                if (digits > 0 && row >= 1 && row <= GC_ROWS &&
+                    !is_ident_ch(*q) && *q != '(') {
+                    int16_t nc = abs_c ? (int16_t)col : ((int16_t)col + dc);
+                    int16_t nr = abs_r ? (int16_t)(row - 1) : ((int16_t)(row - 1) + dr);
+                    char tok[10];
+                    uint16_t ti = 0;
+
+                    if (nc < 0 || nc >= GC_COLS || nr < 0 || nr >= GC_ROWS) {
+                        s_cpy(tok, "#REF!");
+                    } else {
+                        if (abs_c) tok[ti++] = '$';
+                        tok[ti++] = (char)('A' + nc);
+                        if (abs_r) tok[ti++] = '$';
+                        u16_str((uint16_t)(nr + 1), tok + ti);
+                    }
+                    ti = 0;
+                    while (tok[ti] && out + 1 < max_len) dst[out++] = tok[ti++];
+                    p = q;
+                    prev_id = 1;
+                    continue;
+                }
+            }
+        }
+        prev_id = (uint8_t)is_ident_ch(*p);
+        dst[out++] = *p++;
+    }
+    dst[out] = '\0';
 }
 
 /* Parse decimal string into fixed-point hundredths; returns 1 if valid number */
@@ -900,7 +984,7 @@ static void load_budget_demo(void) {
     gc_set_cell_raw(3, 11, "=SUM(D3:D10)");  s_grid[11][3].fmt = FMT_CURRENCY;
 
     gc_recalc_all();
-    s_cur_c = 0; s_cur_r = 10; /* A11 */
+    gc_sel_single(0, 10); /* A11 */
     s_top_c = 0; s_top_r = 0;
     s_dirty = 0;
     gc_sync_edit_bar();
@@ -912,7 +996,7 @@ static void clear_sheet(void) {
     for (r = 0; r < GC_ROWS; r++)
         for (c = 0; c < GC_COLS; c++) s_grid[r][c].str_off = 0xFFFF;
     s_pool_used = 0;
-    s_cur_c = 0; s_cur_r = 0;
+    gc_sel_single(0, 0);
     s_top_c = 0; s_top_r = 0;
     s_doc_path[0] = '\0';
     s_cpy(s_doc_title, "Worksheet 1");
@@ -1238,6 +1322,10 @@ static void draw_grid(void) {
     uint8_t __far *fb = g_api->fb_ptr();
     int16_t y, x;
     uint8_t vc, vr;
+    uint8_t sc0, sr0, sc1, sr1, multi;
+
+    gc_get_sel(&sc0, &sr0, &sc1, &sr1);
+    multi = gc_is_multi_sel();
 
     /* Clear grid interior */
     g_api->rect_fill(0, GRID_Y, GEOS_W, BOT_Y - GRID_Y, PAT_WHITE);
@@ -1257,6 +1345,9 @@ static void draw_grid(void) {
         lbl[0] = (char)('A' + c); lbl[1] = '\0';
         g_api->vline(cx, GRID_Y, COL_HDR_H, 0);
         draw_styled_cell_text(cx + (CELL_W >> 1) - 3, GRID_Y + 2, 12, lbl, STYLE_BOLD);
+        if (multi && c >= sc0 && c <= sc1) {
+            g_api->rect_invert(cx + 1, GRID_Y, CELL_W - 1, COL_HDR_H - 1);
+        }
     }
 
     /* Row headers + dotted gridlines + cell values */
@@ -1271,6 +1362,9 @@ static void draw_grid(void) {
         rw = styled_text_w(rnum, STYLE_BOLD);
         draw_styled_cell_text(ROW_HDR_W - rw - 4, ry + 2, ROW_HDR_W - 4, rnum, STYLE_BOLD);
         g_api->hline(0, ry + CELL_H - 1, ROW_HDR_W, 0);
+        if (multi && r >= sr0 && r <= sr1) {
+            g_api->rect_invert(0, ry, ROW_HDR_W - 1, CELL_H - 1);
+        }
 
         /* Dotted horizontal gridline directly into framebuffer */
         if (s_show_grid) {
@@ -1320,10 +1414,12 @@ static void draw_grid(void) {
                 draw_styled_cell_text(tx, ry + 2, CELL_W - 4, disp, cl->style);
             }
 
-            /* Active cell crisp double-outline highlight */
+            /* Active cell crisp double-outline highlight; other selected cells inverted */
             if (c == s_cur_c && r == s_cur_r) {
                 g_api->rect_frame(cx, ry, CELL_W, CELL_H, 0);
                 g_api->rect_frame(cx + 1, ry + 1, CELL_W - 2, CELL_H - 2, 0);
+            } else if (multi && c >= sc0 && c <= sc1 && r >= sr0 && r <= sr1) {
+                g_api->rect_invert(cx + 1, ry + 1, CELL_W - 2, CELL_H - 2);
             }
         }
     }
@@ -1344,10 +1440,25 @@ static void draw_bottom_bar(void) {
     g_api->draw_button(66, BOT_Y + 1, 18, 11, "I", (uint8_t)((cl->style & STYLE_ITALIC) != 0));
 
     {
-        char info[48];
-        s_cpy(info, "Fmt: ");
-        s_cat(info, fmt_names[cl->fmt < 5 ? cl->fmt : 0]);
-        s_cat(info, "  |  Enter=Commit  Arrows=Move");
+        char info[64];
+        if (gc_is_multi_sel()) {
+            uint8_t c0, r0, c1, r1;
+            char a[8], b[8], nb[8];
+            gc_get_sel(&c0, &r0, &c1, &r1);
+            gc_cell_coord(c0, r0, a);
+            gc_cell_coord(c1, r1, b);
+            s_cpy(info, "Sel: ");
+            s_cat(info, a); s_cat(info, ":"); s_cat(info, b);
+            s_cat(info, " (");
+            u16_str((uint16_t)(c1 - c0 + 1), nb); s_cat(info, nb);
+            s_cat(info, "x");
+            u16_str((uint16_t)(r1 - r0 + 1), nb); s_cat(info, nb);
+            s_cat(info, ")  |  Ctrl+C/X/V");
+        } else {
+            s_cpy(info, "Fmt: ");
+            s_cat(info, fmt_names[cl->fmt < 5 ? cl->fmt : 0]);
+            s_cat(info, "  |  Enter=Commit  Shift+Arrows=Select");
+        }
         g_api->draw_text_clip(94, BOT_Y + 3, 450, info, 0);
     }
 
@@ -1457,17 +1568,101 @@ static int dispatch_cmd(uint16_t cmd) {
         break;
     case CMD_EDIT_CUT:
     case CMD_EDIT_COPY:
-        gc_get_cell_edit_str(s_cur_c, s_cur_r, s_clip_raw, sizeof(s_clip_raw));
-        s_clip_fmt = cl->fmt; s_clip_style = cl->style; s_clip_valid = 1;
-        if (cmd == CMD_EDIT_CUT) {
-            gc_set_cell_raw(s_cur_c, s_cur_r, "");
-            gc_recalc_all(); s_dirty = 1; gc_sync_edit_bar(); draw_all();
+        {
+            uint8_t c0, r0, c1, r1, r, c;
+            uint16_t pos = 0;
+            char raw[64];
+
+            gc_get_sel(&c0, &r0, &c1, &r1);
+            s_clip_src_c = c0;
+            s_clip_src_r = r0;
+            s_clip_w = (uint8_t)(c1 - c0 + 1);
+            s_clip_h = (uint8_t)(r1 - r0 + 1);
+
+            for (r = r0; r <= r1; r++) {
+                for (c = c0; c <= c1; c++) {
+                    gc_cell_t *sc = &s_grid[r][c];
+                    if (sc->type != CELL_EMPTY || sc->fmt != 0 || sc->style != 0) {
+                        uint16_t rl, k;
+                        gc_get_cell_edit_str(c, r, raw, sizeof(raw));
+                        rl = s_len(raw);
+                        if (pos + 5 + rl <= CLIP_BUF_MAX) {
+                            s_clip_buf[pos++] = (uint8_t)(r - r0);
+                            s_clip_buf[pos++] = (uint8_t)(c - c0);
+                            s_clip_buf[pos++] = sc->fmt;
+                            s_clip_buf[pos++] = sc->style;
+                            s_clip_buf[pos++] = (uint8_t)rl;
+                            for (k = 0; k < rl; k++) s_clip_buf[pos++] = (uint8_t)raw[k];
+                        }
+                    }
+                    if (cmd == CMD_EDIT_CUT) {
+                        gc_set_cell_raw(c, r, "");
+                        sc->fmt = 0;
+                        sc->style = 0;
+                    }
+                }
+            }
+            s_clip_len = pos;
+            s_clip_valid = 1;
+            if (cmd == CMD_EDIT_CUT) {
+                gc_recalc_all(); s_dirty = 1; gc_sync_edit_bar(); draw_all();
+            }
         }
         break;
     case CMD_EDIT_PASTE:
         if (s_clip_valid) {
-            gc_set_cell_raw(s_cur_c, s_cur_r, s_clip_raw);
-            cl->fmt = s_clip_fmt; cl->style = s_clip_style;
+            uint8_t c0, r0, c1, r1, end_c, end_r, r, c;
+            int16_t shift_c, shift_r;
+            uint16_t pos = 0;
+
+            gc_get_sel(&c0, &r0, &c1, &r1);
+            end_c = (uint8_t)(c0 + s_clip_w - 1);
+            if (end_c >= GC_COLS) end_c = GC_COLS - 1;
+            end_r = (uint8_t)(r0 + s_clip_h - 1);
+            if (end_r >= GC_ROWS) end_r = GC_ROWS - 1;
+
+            /* Clear destination rectangle so empty copied cells overwrite old data */
+            for (r = r0; r <= end_r; r++) {
+                for (c = c0; c <= end_c; c++) {
+                    gc_set_cell_raw(c, r, "");
+                    s_grid[r][c].fmt = 0;
+                    s_grid[r][c].style = 0;
+                }
+            }
+
+            shift_c = (int16_t)c0 - (int16_t)s_clip_src_c;
+            shift_r = (int16_t)r0 - (int16_t)s_clip_src_r;
+
+            while (pos + 5 <= s_clip_len) {
+                uint8_t dr  = s_clip_buf[pos++];
+                uint8_t dc  = s_clip_buf[pos++];
+                uint8_t fmt = s_clip_buf[pos++];
+                uint8_t sty = s_clip_buf[pos++];
+                uint8_t rl  = s_clip_buf[pos++];
+                char raw[64], adj[64];
+                uint8_t k, tc, tr;
+
+                if (pos + rl > s_clip_len) break;
+                for (k = 0; k < rl && k < 63; k++) raw[k] = (char)s_clip_buf[pos + k];
+                raw[k] = '\0';
+                pos += rl;
+
+                tc = (uint8_t)(c0 + dc);
+                tr = (uint8_t)(r0 + dr);
+                if (tc < GC_COLS && tr < GC_ROWS) {
+                    if (raw[0] == '=') {
+                        gc_adjust_formula(raw, shift_c, shift_r, adj, sizeof(adj));
+                        gc_set_cell_raw(tc, tr, adj);
+                    } else {
+                        gc_set_cell_raw(tc, tr, raw);
+                    }
+                    s_grid[tr][tc].fmt = fmt;
+                    s_grid[tr][tc].style = sty;
+                }
+            }
+            s_anchor_c = end_c; s_anchor_r = end_r;
+            s_cur_c = c0; s_cur_r = r0;
+            ensure_cur_visible();
             gc_recalc_all(); s_dirty = 1; gc_sync_edit_bar(); draw_all();
         }
         break;
@@ -1485,20 +1680,54 @@ static int dispatch_cmd(uint16_t cmd) {
         break;
     case CMD_OPT_COPYTXT:
         {
+            uint8_t c0, r0, c1, r1, r, c;
+            uint16_t pos = 0;
             char txt[64];
-            if (cl->type == CELL_TEXT) s_ncpy(txt, gc_cell_str(cl), sizeof(txt));
-            else if (cl->type == CELL_NUM || cl->type == CELL_FORMULA) format_fp_val(cl->val, cl->fmt, txt);
-            else txt[0] = '\0';
-            if (txt[0]) g_api->scrap_write_text(txt, s_len(txt));
+
+            gc_get_sel(&c0, &r0, &c1, &r1);
+            for (r = r0; r <= r1; r++) {
+                for (c = c0; c <= c1; c++) {
+                    const gc_cell_t *sc = &s_grid[r][c];
+                    uint16_t k = 0;
+                    if (sc->type == CELL_TEXT) s_ncpy(txt, gc_cell_str(sc), sizeof(txt));
+                    else if (sc->type == CELL_NUM || sc->type == CELL_FORMULA) format_fp_val(sc->val, sc->fmt, txt);
+                    else txt[0] = '\0';
+                    while (txt[k] && pos + 2 < sizeof(s_io_buf)) s_io_buf[pos++] = (uint8_t)txt[k++];
+                    if (c < c1 && pos + 2 < sizeof(s_io_buf)) s_io_buf[pos++] = '\t';
+                }
+                if (r < r1 && pos + 2 < sizeof(s_io_buf)) s_io_buf[pos++] = '\n';
+            }
+            if (pos > 0) g_api->scrap_write_text((const char __far *)s_io_buf, pos);
         }
         break;
     case CMD_OPT_PASTEXT:
         {
-            char txt[64];
-            int rd = g_api->scrap_read_text(txt, sizeof(txt) - 1);
+            int rd = g_api->scrap_read_text((char __far *)s_io_buf, sizeof(s_io_buf) - 1);
             if (rd > 0) {
-                txt[rd] = '\0';
-                gc_set_cell_raw(s_cur_c, s_cur_r, txt);
+                uint16_t pos = 0;
+                uint8_t c0, r0, c1, r1, r, c;
+                char cell[64];
+                uint8_t clen = 0;
+
+                gc_get_sel(&c0, &r0, &c1, &r1);
+                r = r0; c = c0;
+                while (pos < (uint16_t)rd && r < GC_ROWS) {
+                    char ch = (char)s_io_buf[pos++];
+                    if (ch == '\r') continue;
+                    if (ch == '\t' || ch == '\n') {
+                        cell[clen] = '\0';
+                        if (c < GC_COLS && clen > 0) gc_set_cell_raw(c, r, cell);
+                        clen = 0;
+                        if (ch == '\t') c++;
+                        else { r++; c = c0; }
+                    } else if (clen < 62) {
+                        cell[clen++] = ch;
+                    }
+                }
+                if (clen > 0 && r < GC_ROWS && c < GC_COLS) {
+                    cell[clen] = '\0';
+                    gc_set_cell_raw(c, r, cell);
+                }
                 gc_recalc_all(); s_dirty = 1; gc_sync_edit_bar(); draw_all();
             }
         }
@@ -1519,7 +1748,9 @@ static int dispatch_cmd(uint16_t cmd) {
 
 void app_main(void) {
     const char *args = os_get_args();
+#ifdef GEOS_SELF_TEST
     uint8_t self_test = 0;
+#endif
 
     g_api = geos_api_connect();
     if (!g_api) {
@@ -1529,10 +1760,13 @@ void app_main(void) {
 
     load_bsw_font();
 
+#ifdef GEOS_SELF_TEST
     if (args && args[0] == '/' && (args[1] == 't' || args[1] == 'T')) {
         self_test = 1;
         load_budget_demo();
-    } else if (args && args[0]) {
+    } else
+#endif
+    if (args && args[0]) {
         load_vlir_sheet(args);
     } else {
         load_budget_demo();
@@ -1542,6 +1776,7 @@ void app_main(void) {
     draw_all();
     g_api->cursor_show();
 
+#ifdef GEOS_SELF_TEST
     if (self_test) {
         char tp[80];
         /* Verify live Budget formulas: B12=$504.83, C12=$328.92, D12=$175.92, G6=$352.80, G7=$552.80 */
@@ -1556,19 +1791,78 @@ void app_main(void) {
         load_vlir_sheet(tp);
         os_file_delete(tp);
         if (s_grid[11][1].val != 50483L) { g_api->app_exit(1); }
+
+        /* Verify multi-cell Copy/Paste with relative & absolute formula adjustment */
+        s_anchor_c = 1; s_anchor_r = 2; /* B3:D4 (3 cols x 2 rows) */
+        s_cur_c = 3; s_cur_r = 3;
+        dispatch_cmd(CMD_EDIT_COPY);
+        gc_sel_single(4, 13); /* E14 (+3 cols, +11 rows) */
+        dispatch_cmd(CMD_EDIT_PASTE);
+        /* E14 should be $345.00, F14 should be =E14/G12, G14 should be =E14-F14 */
+        if (s_grid[13][4].val != 34500L || s_grid[13][4].fmt != FMT_CURRENCY) {
+            os_puts("GEOCALC TEST FAIL: paste value/fmt\n");
+            g_api->app_exit(2);
+        }
+        {
+            const char *f1 = gc_cell_str(&s_grid[13][5]);
+            const char *f2 = gc_cell_str(&s_grid[13][6]);
+            if (f1[0] != '=' || f1[1] != 'E' || f1[2] != '1' || f1[3] != '4' ||
+                f1[4] != '/' || f1[5] != 'G' || f1[6] != '1' || f1[7] != '2') {
+                os_puts("GEOCALC TEST FAIL: rel formula 1\n");
+                g_api->app_exit(3);
+            }
+            if (f2[0] != '=' || f2[1] != 'E' || f2[2] != '1' || f2[3] != '4' ||
+                f2[4] != '-' || f2[5] != 'F' || f2[6] != '1' || f2[7] != '4') {
+                os_puts("GEOCALC TEST FAIL: rel formula 2\n");
+                g_api->app_exit(4);
+            }
+        }
+        /* Verify $ absolute reference lock vs relative reference */
+        gc_set_cell_raw(0, 14, "=$B$3+B3"); /* A15 */
+        gc_sel_single(0, 14);
+        dispatch_cmd(CMD_EDIT_COPY);
+        gc_sel_single(2, 16); /* C17 (+2 cols, +2 rows) -> =$B$3+D5 */
+        dispatch_cmd(CMD_EDIT_PASTE);
+        {
+            const char *fa = gc_cell_str(&s_grid[16][2]);
+            if (fa[0] != '=' || fa[1] != '$' || fa[2] != 'B' || fa[3] != '$' ||
+                fa[4] != '3' || fa[5] != '+' || fa[6] != 'D' || fa[7] != '5') {
+                os_puts("GEOCALC TEST FAIL: abs ref\n");
+                g_api->app_exit(5);
+            }
+        }
+        /* Verify multi-cell Cut clears source and pastes to destination */
+        s_anchor_c = 4; s_anchor_r = 13; /* E14:G15 */
+        s_cur_c = 6; s_cur_r = 14;
+        dispatch_cmd(CMD_EDIT_CUT);
+        if (s_grid[13][4].type != CELL_EMPTY || s_grid[14][6].type != CELL_EMPTY) {
+            os_puts("GEOCALC TEST FAIL: cut clear\n");
+            g_api->app_exit(6);
+        }
+        gc_sel_single(7, 13); /* H14 */
+        dispatch_cmd(CMD_EDIT_PASTE);
+        if (s_grid[13][7].val != 34500L) {
+            os_puts("GEOCALC TEST FAIL: cut paste\n");
+            g_api->app_exit(7);
+        }
+
+        os_puts("GEOCALC SELF-TEST: RANGE COPY/CUT/PASTE PASS!\n");
         g_api->cursor_hide();
         g_api->app_exit(0);
     }
+#endif
 
     while (1) {
         uint16_t key = 0;
-        uint8_t click = 0, rclick = 0, btns = 0;
+        uint8_t click = 0, rclick = 0, btns = 0, shift;
         int16_t mx = 0, my = 0;
 
         g_api->input_poll(&key, &click, &rclick, &mx, &my, &btns);
+        shift = (os_keyb_state(0x2A) || os_keyb_state(0x36)) ? 1 : 0;
 
         if (key == KEY_ESC) {
             if (s_editing) { gc_sync_edit_bar(); draw_edit_bar(); g_api->flush(); }
+            else if (gc_is_multi_sel()) { gc_sel_single(s_cur_c, s_cur_r); gc_sync_edit_bar(); draw_all(); }
             else break;
         } else if (key == KEY_F10) {
             uint16_t cmd = g_api->menu_track(s_menus, MENU_COUNT, 0);
@@ -1580,24 +1874,29 @@ void app_main(void) {
         else if (key == KEY_ENTER) {
             commit_edit();
             if (s_cur_r + 1 < GC_ROWS) s_cur_r++;
+            gc_sel_single(s_cur_c, s_cur_r);
             ensure_cur_visible();
             gc_sync_edit_bar();
             draw_all();
         } else if (key == KEY_UP) {
             commit_edit();
             if (s_cur_r > 0) s_cur_r--;
+            if (!shift) gc_sel_single(s_cur_c, s_cur_r);
             ensure_cur_visible(); gc_sync_edit_bar(); draw_all();
         } else if (key == KEY_DOWN) {
             commit_edit();
             if (s_cur_r + 1 < GC_ROWS) s_cur_r++;
+            if (!shift) gc_sel_single(s_cur_c, s_cur_r);
             ensure_cur_visible(); gc_sync_edit_bar(); draw_all();
         } else if (key == KEY_LEFT) {
             commit_edit();
             if (s_cur_c > 0) s_cur_c--;
+            if (!shift) gc_sel_single(s_cur_c, s_cur_r);
             ensure_cur_visible(); gc_sync_edit_bar(); draw_all();
         } else if (key == KEY_RIGHT || key == KEY_TAB) {
             commit_edit();
             if (s_cur_c + 1 < GC_COLS) s_cur_c++;
+            if (!shift || key == KEY_TAB) gc_sel_single(s_cur_c, s_cur_r);
             ensure_cur_visible(); gc_sync_edit_bar(); draw_all();
         } else if (key == KEY_BACKSPACE) {
             if (!s_editing) s_editing = 1;
@@ -1642,14 +1941,140 @@ void app_main(void) {
                 }
                 continue;
             }
-            /* 3. Spreadsheet Grid Cell Click */
+            /* 3a. Top-Left Corner Box: Select All */
+            if (my >= GRID_Y && my < GRID_Y + COL_HDR_H && mx < ROW_HDR_W) {
+                commit_edit();
+                s_anchor_c = 0; s_anchor_r = 0;
+                s_cur_c = GC_COLS - 1; s_cur_r = GC_ROWS - 1;
+                gc_sync_edit_bar();
+                draw_all();
+                continue;
+            }
+            /* 3b. Column Header Click & Drag (Select Whole Columns) */
+            if (my >= GRID_Y && my < GRID_Y + COL_HDR_H && mx >= ROW_HDR_W) {
+                uint8_t vc = (uint8_t)((mx - ROW_HDR_W) / CELL_W);
+                if (vc < GC_VIS_COLS) {
+                    uint8_t col = (uint8_t)(s_top_c + vc);
+                    uint32_t last_scroll = 0;
+                    commit_edit();
+                    if (shift) {
+                        s_anchor_r = 0;
+                        s_cur_c = col; s_cur_r = GC_ROWS - 1;
+                    } else {
+                        s_anchor_c = col; s_anchor_r = 0;
+                        s_cur_c = col;    s_cur_r = GC_ROWS - 1;
+                    }
+                    gc_sync_edit_bar();
+                    draw_all();
+                    while (g_api->has_hw_mouse && (btns & 1)) {
+                        uint8_t nc, scrolled = 0;
+                        int16_t cx_clamped;
+                        uint32_t now = g_api->get_ticks();
+                        g_api->input_poll(0, 0, 0, &mx, &my, &btns);
+                        if (now - last_scroll >= 2UL) {
+                            if (mx < ROW_HDR_W && s_top_c > 0) { s_top_c--; scrolled = 1; }
+                            else if (mx >= GEOS_W - 2 && s_top_c + GC_VIS_COLS < GC_COLS) { s_top_c++; scrolled = 1; }
+                            if (scrolled) last_scroll = now;
+                        }
+                        cx_clamped = (mx < ROW_HDR_W) ? ROW_HDR_W : (mx >= GEOS_W ? GEOS_W - 1 : mx);
+                        nc = (uint8_t)(s_top_c + (uint8_t)((cx_clamped - ROW_HDR_W) / CELL_W));
+                        if (nc >= GC_COLS) nc = GC_COLS - 1;
+                        if (nc != s_cur_c || scrolled) {
+                            s_cur_c = nc;
+                            draw_grid(); draw_bottom_bar(); g_api->flush();
+                        }
+                    }
+                    gc_sync_edit_bar();
+                    draw_all();
+                }
+                continue;
+            }
+            /* 3c. Row Header Click & Drag (Select Whole Rows) */
+            if (my >= GRID_Y + COL_HDR_H && my < BOT_Y && mx < ROW_HDR_W) {
+                uint8_t vr = (uint8_t)((my - (GRID_Y + COL_HDR_H)) / CELL_H);
+                if (vr < GC_VIS_ROWS) {
+                    uint8_t row = (uint8_t)(s_top_r + vr);
+                    uint32_t last_scroll = 0;
+                    commit_edit();
+                    if (shift) {
+                        s_anchor_c = 0;
+                        s_cur_c = GC_COLS - 1; s_cur_r = row;
+                    } else {
+                        s_anchor_c = 0;          s_anchor_r = row;
+                        s_cur_c = GC_COLS - 1;   s_cur_r = row;
+                    }
+                    gc_sync_edit_bar();
+                    draw_all();
+                    while (g_api->has_hw_mouse && (btns & 1)) {
+                        uint8_t nr, scrolled = 0;
+                        int16_t cy_clamped;
+                        uint32_t now = g_api->get_ticks();
+                        g_api->input_poll(0, 0, 0, &mx, &my, &btns);
+                        if (now - last_scroll >= 2UL) {
+                            if (my < GRID_Y + COL_HDR_H && s_top_r > 0) { s_top_r--; scrolled = 1; }
+                            else if (my >= GRID_Y + COL_HDR_H + GC_VIS_ROWS * CELL_H &&
+                                     s_top_r + GC_VIS_ROWS < GC_ROWS) { s_top_r++; scrolled = 1; }
+                            if (scrolled) last_scroll = now;
+                        }
+                        cy_clamped = my;
+                        if (cy_clamped < GRID_Y + COL_HDR_H) cy_clamped = GRID_Y + COL_HDR_H;
+                        if (cy_clamped >= GRID_Y + COL_HDR_H + GC_VIS_ROWS * CELL_H)
+                            cy_clamped = GRID_Y + COL_HDR_H + GC_VIS_ROWS * CELL_H - 1;
+                        nr = (uint8_t)(s_top_r + (uint8_t)((cy_clamped - (GRID_Y + COL_HDR_H)) / CELL_H));
+                        if (nr >= GC_ROWS) nr = GC_ROWS - 1;
+                        if (nr != s_cur_r || scrolled) {
+                            s_cur_r = nr;
+                            draw_grid(); draw_bottom_bar(); g_api->flush();
+                        }
+                    }
+                    gc_sync_edit_bar();
+                    draw_all();
+                }
+                continue;
+            }
+            /* 3d. Spreadsheet Grid Cell Click & Drag (Rectangular Range) */
             if (my >= GRID_Y + COL_HDR_H && my < BOT_Y && mx >= ROW_HDR_W) {
                 uint8_t vc = (uint8_t)((mx - ROW_HDR_W) / CELL_W);
                 uint8_t vr = (uint8_t)((my - (GRID_Y + COL_HDR_H)) / CELL_H);
                 if (vc < GC_VIS_COLS && vr < GC_VIS_ROWS) {
+                    uint8_t c = (uint8_t)(s_top_c + vc);
+                    uint8_t r = (uint8_t)(s_top_r + vr);
+                    uint32_t last_scroll = 0;
                     commit_edit();
-                    s_cur_c = (uint8_t)(s_top_c + vc);
-                    s_cur_r = (uint8_t)(s_top_r + vr);
+                    if (shift) {
+                        s_cur_c = c; s_cur_r = r;
+                    } else {
+                        gc_sel_single(c, r);
+                    }
+                    gc_sync_edit_bar();
+                    draw_all();
+                    while (g_api->has_hw_mouse && (btns & 1)) {
+                        uint8_t nc, nr, scrolled = 0;
+                        int16_t cx_clamped, cy_clamped;
+                        uint32_t now = g_api->get_ticks();
+                        g_api->input_poll(0, 0, 0, &mx, &my, &btns);
+                        if (now - last_scroll >= 2UL) {
+                            if (mx < ROW_HDR_W && s_top_c > 0) { s_top_c--; scrolled = 1; }
+                            else if (mx >= GEOS_W - 2 && s_top_c + GC_VIS_COLS < GC_COLS) { s_top_c++; scrolled = 1; }
+                            if (my < GRID_Y + COL_HDR_H && s_top_r > 0) { s_top_r--; scrolled = 1; }
+                            else if (my >= GRID_Y + COL_HDR_H + GC_VIS_ROWS * CELL_H &&
+                                     s_top_r + GC_VIS_ROWS < GC_ROWS) { s_top_r++; scrolled = 1; }
+                            if (scrolled) last_scroll = now;
+                        }
+                        cx_clamped = (mx < ROW_HDR_W) ? ROW_HDR_W : (mx >= GEOS_W ? GEOS_W - 1 : mx);
+                        cy_clamped = my;
+                        if (cy_clamped < GRID_Y + COL_HDR_H) cy_clamped = GRID_Y + COL_HDR_H;
+                        if (cy_clamped >= GRID_Y + COL_HDR_H + GC_VIS_ROWS * CELL_H)
+                            cy_clamped = GRID_Y + COL_HDR_H + GC_VIS_ROWS * CELL_H - 1;
+                        nc = (uint8_t)(s_top_c + (uint8_t)((cx_clamped - ROW_HDR_W) / CELL_W));
+                        nr = (uint8_t)(s_top_r + (uint8_t)((cy_clamped - (GRID_Y + COL_HDR_H)) / CELL_H));
+                        if (nc >= GC_COLS) nc = GC_COLS - 1;
+                        if (nr >= GC_ROWS) nr = GC_ROWS - 1;
+                        if (nc != s_cur_c || nr != s_cur_r || scrolled) {
+                            s_cur_c = nc; s_cur_r = nr;
+                            draw_edit_bar(); draw_grid(); draw_bottom_bar(); g_api->flush();
+                        }
+                    }
                     gc_sync_edit_bar();
                     draw_all();
                 }

@@ -236,8 +236,8 @@ int  vlir_write_record(const char *path, uint8_t rec_idx, const void __far *data
 
 void geos_scrap_set_root(const char *geos_root);
 void geos_scrap_get_dir(char *out_dir, uint16_t max_len);
-int  geos_scrap_write_text(const char *text, uint16_t len);
-int  geos_scrap_read_text(char *buf, uint16_t max_len);
+int  geos_scrap_write_text(const char __far *text, uint16_t len);
+int  geos_scrap_read_text(char __far *buf, uint16_t max_len);
 int  geos_scrap_write_photo(uint16_t w, uint16_t h, const uint8_t __far *bits, uint16_t byte_len);
 int  geos_scrap_read_photo(uint16_t *out_w, uint16_t *out_h, uint8_t __far *bits, uint16_t max_len);
 

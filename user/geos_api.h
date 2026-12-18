@@ -25,6 +25,7 @@
 #define VLIR_TYPE_PAINT     6
 #define VLIR_TYPE_WRITE     7
 #define VLIR_TYPE_CALC      8
+#define VLIR_TYPE_CHART     9
 
 /* Far menu descriptor for cross-segment DoMenu calls */
 typedef struct {

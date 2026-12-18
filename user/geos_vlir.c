@@ -144,7 +144,7 @@ static void build_scrap_path(const char *leaf, char *out, uint16_t max_len) {
     g_strcat(out, leaf);
 }
 
-int geos_scrap_write_text(const char *text, uint16_t len) {
+int geos_scrap_write_text(const char __far *text, uint16_t len) {
     char path[48];
     uint16_t wr;
     build_scrap_path("TEXT.SCR", path, sizeof(path));
@@ -152,7 +152,7 @@ int geos_scrap_write_text(const char *text, uint16_t len) {
     return (wr == len) ? 0 : -1;
 }
 
-int geos_scrap_read_text(char *buf, uint16_t max_len) {
+int geos_scrap_read_text(char __far *buf, uint16_t max_len) {
     char path[48];
     uint16_t rd;
     if (!buf || max_len == 0) return -1;

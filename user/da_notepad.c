@@ -169,11 +169,13 @@ void app_main(void) {
         os_exit(1);
     }
 
+#ifdef GEOS_SELF_TEST
     if (args && args[0] == '/' && (args[1] == 't' || args[1] == 'T')) {
         draw_da_window(wx, wy, ww, wh, "Note Pad [Self-Test]");
         g_api->flush();
         g_api->app_exit(0);
     }
+#endif
 
     if (args && args[0]) {
         s_ncpy(path, args, sizeof(path));
