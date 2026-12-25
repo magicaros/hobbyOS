@@ -1,6 +1,6 @@
 # Changelog
 
-## Revision 1.0.5 (2026-12-25)
+## Revision 1.0.6 (2026-12-25)
 
 - **HOBX 16-bit 80286 Protected-Mode Extender (`/BIN/HOBX.EXE`, `/BIN/PMTEST.EXE`, `user/hobx.h`, `user/hobx.c`, `user/hobx_pm.asm`, `user/hobx_stub.asm`, `user/crt0_ne.asm`, `include/hobx.h`, `user/pmtest.c`, `Makefile`)**:
   - **Optional AT/286+ Standard-Mode Extender (Frozen Kernel Unmodified)**: built `/BIN/HOBX.EXE` (`9.7 KB`, 8086-safe startup) as a 100% user-space Ring 0 16-bit 80286 Protected-Mode extender that runs 16-bit NE (New Executable) applications in **Ring 3 (`CPL=3`, `IOPL=3`)** with hardware segment protection, 286 TSS privilege-level stack switching, per-app LDTs, and up to **15 MB of XMS-backed extended memory** (allocated cleanly via hobbyOS's existing XMS 2.0 `INT 0x2F` `Lock EMB` `0x0C` driver, coexisting with `RAM:` and auto-freed on exit).
@@ -10,6 +10,8 @@
     - **Book8088 (Intel 8088 XT, 86Box)**: both `pmtest` and `hobx` cleanly print `"This program requires an 80286 or higher CPU."` and exit to shell.
     - **Real 80286 (`award286`, 4 MB RAM, VGA, 86Box)**: `pmtest` passes all 6 tests (`CPL=3`, `Intel 80286`, `20 × 64 KB = 1,280 KB` extended RAM alloc/verify/reclaim, BDA selector, `INT 0x21` file I/O reflection) via the authentic 286 CMOS+KBC switcher, and `pmtest /gp` cleanly catches `#GP (err=0x0008)` and returns to shell.
     - **386+ (QEMU 4 MB RAM)**: passes all 6 tests and `#GP` recovery via the fast `CR0.PE` switcher.
+
+## Revision 1.0.5 (2026-12-10)
 
 - **Debug-Only `/t` Self-Tests (`DEBUG=1` / `-dGEOS_SELF_TEST`, `Makefile`, all 11 GEOS binaries)**:
   - Guarded all `/t` automated self-test blocks, helper code, and test strings behind `#ifdef GEOS_SELF_TEST` across `GEOS.EXE`, `DESKTOP.GEO`, `GEOPAINT.GEO`, `GEOWRITE.GEO`, `GEOCALC.GEO`, `GEOCHART.GEO`, `GEOICON.GEO`, and all 4 `.DA` plugins (`NOTEPAD.DA`, `CALC.DA`, `SYSINFO.DA`, `MUSIC.DA`).
