@@ -1,6 +1,6 @@
 # Changelog
 
-## Revision 1.0.5 (2026-12-10)
+## Revision 1.0.5 (2026-12-25)
 
 - **HOBX 16-bit 80286 Protected-Mode Extender (`/BIN/HOBX.EXE`, `/BIN/PMTEST.EXE`, `user/hobx.h`, `user/hobx.c`, `user/hobx_pm.asm`, `user/hobx_stub.asm`, `user/crt0_ne.asm`, `include/hobx.h`, `user/pmtest.c`, `Makefile`)**:
   - **Optional AT/286+ Standard-Mode Extender (Frozen Kernel Unmodified)**: built `/BIN/HOBX.EXE` (`9.7 KB`, 8086-safe startup) as a 100% user-space Ring 0 16-bit 80286 Protected-Mode extender that runs 16-bit NE (New Executable) applications in **Ring 3 (`CPL=3`, `IOPL=3`)** with hardware segment protection, 286 TSS privilege-level stack switching, per-app LDTs, and up to **15 MB of XMS-backed extended memory** (allocated cleanly via hobbyOS's existing XMS 2.0 `INT 0x2F` `Lock EMB` `0x0C` driver, coexisting with `RAM:` and auto-freed on exit).
