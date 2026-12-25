@@ -8,13 +8,14 @@ PATH   := $(WATCOM)/binl64:$(PATH)
 IMG    := book8088/disk.img
 CFLAGS := -0 -fpi87 -ms -s -os -zl -ecc -zq -Iinclude -Ibuild
 CFLAGS_MM := -0 -fpi87 -mm -s -os -zl -ecc -zq -zm -Iinclude -Ibuild
+CFLAGS_NE := -2 -mm -s -os -zl -ecc -zq -Iinclude -Ibuild
 DEBUG ?= 0
 ifeq ($(DEBUG),1)
 CFLAGS_MM += -dGEOS_SELF_TEST
 endif
 
 KERNEL_OBJS := build/entry.obj build/console.obj build/gfx.obj build/kbd.obj build/mouse.obj build/sound.obj build/mem.obj build/ems.obj build/xms.obj build/fat16.obj build/syscall.obj build/main.obj
-USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/asm80.exe build/ar.exe build/ld.exe build/cc.exe build/debug.bin build/tetris.bin build/pacman.bin build/speed.bin build/lolc.bin build/geos.exe build/desktop.geo build/geopaint.geo build/geowrite.geo build/geocalc.geo build/geochart.geo build/geoicon.geo build/notepad.da build/calc.da build/sysinfo.da build/music.da
+USER_BINS   := build/hello.bin build/mem.bin build/keyb.bin build/edit.bin build/shell.bin build/forth.bin build/format.bin build/fdisk.bin build/chkdsk.bin build/gfxdemo.bin build/ramdisk.bin build/har.bin build/sam.bin build/mouse.bin build/play.bin build/volume.bin build/more.bin build/tree.bin build/vidsync.bin build/view.bin build/zcode.bin build/fm.bin build/cpm.bin build/basic.exe build/asm.exe build/asm80.exe build/ar.exe build/ld.exe build/cc.exe build/debug.bin build/tetris.bin build/pacman.bin build/speed.bin build/lolc.bin build/geos.exe build/desktop.geo build/geopaint.geo build/geowrite.geo build/geocalc.geo build/geochart.geo build/geoicon.geo build/notepad.da build/calc.da build/sysinfo.da build/music.da build/hobx.exe build/pmtest.exe
 GEOS_FONTS  := build/bsw.fnt build/roma.fnt build/mono.fnt build/title.fnt
 KEYMAPS     := build/us.map build/fr.map build/be.map
 
@@ -56,6 +57,32 @@ build/crt0.obj: user/crt0.asm
 build/crt0_mz.obj: user/crt0_mz.asm
 	mkdir -p build
 	nasm -f obj $< -o $@
+
+build/crt0_ne.obj: user/crt0_ne.asm
+	mkdir -p build
+	nasm -f obj $< -o $@
+
+build/hobx_pm.obj: user/hobx_pm.asm
+	mkdir -p build
+	nasm -f obj $< -o $@
+
+build/hobx.uobj: user/hobx.c include/hobbyos.h user/hobx.h
+	mkdir -p build
+	wcc $(CFLAGS) $< -fo=$@
+
+build/hobx.exe: build/hobx_pm.obj build/hobx.uobj
+	wlink format dos name $@ option start=_ustart file { build/hobx_pm.obj build/hobx.uobj }
+
+build/pmtest_stub.exe: user/hobx_stub.asm
+	mkdir -p build
+	nasm -f bin -DAPP_NAME='"PMTEST.EXE"' $< -o $@
+
+build/%.neobj: user/%.c include/hobbyos.h include/hobx.h
+	mkdir -p build
+	wcc $(CFLAGS_NE) $< -fo=$@
+
+build/pmtest.exe: build/crt0_ne.obj build/pmtest.neobj build/pmtest_stub.exe
+	wlink format os2 name $@ option start=_nestart option stack=4096 option stub=build/pmtest_stub.exe file { build/crt0_ne.obj build/pmtest.neobj }
 
 build/%.uobj: user/%.c include/hobbyos.h
 	mkdir -p build
@@ -405,6 +432,8 @@ $(IMG): build/boot.bin build/kernel.bin $(USER_BINS) $(KEYMAPS) $(GEOS_FONTS) bu
 		build/speed.bin:/BIN/SPEED.BIN \
 		build/lolc.bin:/BIN/LOLC.BIN \
 		build/geos.exe:/BIN/GEOS.EXE \
+		build/hobx.exe:/BIN/HOBX.EXE \
+		build/pmtest.exe:/BIN/PMTEST.EXE \
 		build/desktop.geo:/GEOS/DESKTOP.GEO \
 		build/geopaint.geo:/GEOS/APPS/GEOPAINT.GEO \
 		build/geowrite.geo:/GEOS/APPS/GEOWRITE.GEO \
